@@ -167,8 +167,7 @@ std::error_code CurlEasyHandle::close(std::source_location sourceLocation) noexc
             return std::error_code(static_cast<int>(curlMCode), curlMErrorCategory());
         }
     }
-    CURL* curl = std::exchange(ownedCurlEasyHandle, nullptr);
-    curl_easy_cleanup(curl);
+    curl_easy_cleanup(std::exchange(ownedCurlEasyHandle, nullptr));
     curlMultiHandle.reset();
     return {};
 }
