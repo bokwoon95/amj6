@@ -20,7 +20,6 @@
 
 namespace amj::safe {
 
-// Text is borrowed and must remain valid until printing finishes.
 struct PrintArg {
     PrintArg(std::string_view text) noexcept : value(text) {}
 
@@ -57,11 +56,6 @@ void print(std::ostream& out, std::span<const PrintArg> printArgs) noexcept;
 
 void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
 
-// Move-only, type-erased owning storage. Pointer payloads do not own their
-// targets; store Borrowed<T> for tracked dependencies or unique_ptr for ownership.
-// assign() requires nonthrowing payload moves and preserves the old payload on
-// allocation failure. Constructing its by-value argument can throw before entry.
-// Clear stored contents with any = Any(); moving Any never allocates.
 class Any {
 public:
     Any() noexcept = default;
