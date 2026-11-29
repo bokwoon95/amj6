@@ -39,6 +39,7 @@ public:
         return curl_multi_strerror(static_cast<CURLMcode>(code));
     }
 };
+
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 const CurlMErrorCategory curlMErrorCategoryInstance;
 } // namespace
