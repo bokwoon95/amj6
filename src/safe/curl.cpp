@@ -54,11 +54,11 @@ const std::error_category& curlMErrorCategory() noexcept {
     return curlMErrorCategoryInstance;
 }
 
-std::expected<CurlMultiHandle, std::error_code> CurlMultiHandle::create(BorrowedAny data) noexcept {
+std::expected<CurlMultiHandle, std::error_code> CurlMultiHandle::create(Any userData) noexcept {
     try {
         CurlMultiHandle curlMultiHandle;
         curlMultiHandle.state = std::make_unique<State>(State{
-            .data = std::move(data),
+            .userData = std::move(userData),
         });
         curlMultiHandle.state->ownedCurlMultiHandle = curl_multi_init();
         if (curlMultiHandle.state->ownedCurlMultiHandle == nullptr) {
@@ -118,29 +118,30 @@ Borrowed<CurlMultiHandle> CurlMultiHandle::borrow(std::source_location sourceLoc
     return Borrowed<CurlMultiHandle>(sourceLocation, state->borrowers, curlMultiHandle);
 }
 
-BorrowedAny* CurlMultiHandle::getData() const noexcept {
+void* CurlMultiHandle::getUserDataPointer() const noexcept {
     if (state == nullptr) {
-        print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                             ": CurlMultiHandle.getData: handle is empty or moved-from\n"}));
+        print(std::cerr,
+            std::to_array<PrintArg>({std::source_location::current(),
+                ": CurlMultiHandle.getUserDataPointer: handle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return &state->data;
+    return &state->userData;
 }
 
-std::expected<CurlEasyHandle, std::error_code> CurlEasyHandle::create(BorrowedAny data) noexcept {
+std::expected<CurlEasyHandle, std::error_code> CurlEasyHandle::create(Any userData) noexcept {
     try {
         CurlEasyHandle curlEasyHandle;
         curlEasyHandle.state = std::make_unique<State>(State{
-            .data = std::move(data),
+            .userData = std::move(userData),
         });
         curlEasyHandle.state->ownedCurlEasyHandle = curl_easy_init();
         if (curlEasyHandle.state->ownedCurlEasyHandle == nullptr) {
             curlEasyHandle.state.reset();
             return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
         }
-        const CURLcode curlCode =
-            curl_easy_setopt(curlEasyHandle.get(), CURLOPT_PRIVATE, &curlEasyHandle.getData());
+        const CURLcode curlCode = curl_easy_setopt(curlEasyHandle.get(), CURLOPT_PRIVATE,
+            curlEasyHandle.getUserDataPointer());
         if (curlCode != CURLE_OK) {
             return std::unexpected(std::error_code(static_cast<int>(curlCode),
                 curlErrorCategory()));
@@ -231,14 +232,15 @@ Borrowed<CurlEasyHandle> CurlEasyHandle::borrow(std::source_location sourceLocat
     return Borrowed<CurlEasyHandle>(sourceLocation, state->borrowers, curlEasyHandle);
 }
 
-BorrowedAny& CurlEasyHandle::getData() const noexcept {
+void* CurlEasyHandle::getUserDataPointer() const noexcept {
     if (state == nullptr) {
-        print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                             ": CurlEasyHandle.getData: handle is empty or moved-from\n"}));
+        print(std::cerr,
+            std::to_array<PrintArg>({std::source_location::current(),
+                ": CurlEasyHandle.getUserDataPointer: handle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return state->data;
+    return &state->userData;
 }
 
 } // namespace amj::safe

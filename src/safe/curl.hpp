@@ -22,15 +22,16 @@ const std::error_category& curlMErrorCategory() noexcept;
 // handle. Do not close handles inside libcurl callbacks or manually change
 // associations managed by these wrappers.
 //
-// Each wrapper owns stable callback userdata until native cleanup finishes.
-// getData() supplies its address for C callback-data options. Install compatible
-// callbacks before using it as read/write userdata; curl's default callbacks
-// expect FILE*, not BorrowedAny*. Do not destroy or reset the borrowed target
-// while a registration retains its borrow.
+// Each wrapper owns stable Any userData until native cleanup finishes.
+// getUserDataPointer() supplies its address for C callback-data options. Callbacks
+// check for null, cast userdata to Any*, then call cast<T>() to check the payload.
+// Only use live userdata. Install compatible callbacks before using it as I/O data:
+// curl's default callbacks expect FILE*, not Any*. Store Borrowed<T> in Any for
+// tracked dependencies, or owned values for registration-specific payloads.
 class CurlMultiHandle {
 public:
     [[nodiscard]] static std::expected<CurlMultiHandle, std::error_code>
-    create(BorrowedAny data) noexcept;
+    create(Any userData) noexcept;
 
     ~CurlMultiHandle() noexcept;
     CurlMultiHandle(const CurlMultiHandle&) = delete;
@@ -49,7 +50,7 @@ public:
     [[nodiscard]] Borrowed<CurlMultiHandle>
     borrow(std::source_location sourceLocation = std::source_location::current()) noexcept;
 
-    [[nodiscard]] BorrowedAny* getData() const noexcept;
+    [[nodiscard]] void* getUserDataPointer() const noexcept;
 
 private:
     CurlMultiHandle() noexcept = default;
@@ -57,17 +58,17 @@ private:
     struct State {
         CURLM* ownedCurlMultiHandle = nullptr;
         Borrower borrowers = {};
-        BorrowedAny data = {};
+        Any userData = {};
     };
     std::unique_ptr<State> state = nullptr;
 };
 
 class CurlEasyHandle {
 public:
-    // Initially detached. CURLOPT_PRIVATE points to getData(); callers may use
-    // the same userdata for callback slots, but must not replace CURLOPT_PRIVATE.
+    // Initially detached. CURLOPT_PRIVATE points to getUserDataPointer(); callers
+    // may share it across callback slots, but must not replace CURLOPT_PRIVATE.
     [[nodiscard]] static std::expected<CurlEasyHandle, std::error_code>
-    create(BorrowedAny data) noexcept;
+    create(Any userData) noexcept;
 
     ~CurlEasyHandle() noexcept;
     CurlEasyHandle(const CurlEasyHandle&) = delete;
@@ -92,7 +93,7 @@ public:
     [[nodiscard]] Borrowed<CurlEasyHandle>
     borrow(std::source_location sourceLocation = std::source_location::current()) noexcept;
 
-    [[nodiscard]] BorrowedAny& getData() const noexcept;
+    [[nodiscard]] void* getUserDataPointer() const noexcept;
 
 private:
     CurlEasyHandle() noexcept = default;
@@ -101,7 +102,7 @@ private:
         Borrowed<CurlMultiHandle> curlMultiHandle = {};
         CURL* ownedCurlEasyHandle = nullptr;
         Borrower borrowers = {};
-        BorrowedAny data = {};
+        Any userData = {};
     };
     std::unique_ptr<State> state = nullptr;
 };

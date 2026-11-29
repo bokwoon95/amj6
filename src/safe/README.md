@@ -11,34 +11,50 @@ wrappers do not manage.
 ## Established decisions
 
 - `Borrowed<T>` remains move-only. Use `.borrow()` to create another registration.
-- `BorrowedAny` consumes an existing `Borrowed<T>`; owners only expose `.borrow()`,
-  never a separate `.borrowAny()` API.
-- `BorrowedAny` is move-only and owns a heap-allocated `TypedState<T>` containing
-  the typed borrow. `State` supplies virtual destruction and `hasValue()`.
-- `BorrowedAny::get<T>()` checks the concrete `TypedState<T>` with `dynamic_cast`,
-  then calls the typed borrow's `.get()`. Empty wrappers and type mismatches have
-  separate diagnostics; mismatches print actual and expected RTTI names.
+- `Any` is move-only, type-erased owning storage for values, including move-only
+  structs and `Borrowed<T>`. Owners only expose `.borrow()`; no erased-borrow API
+  is needed. Raw pointer payloads do not own or lifetime-check their targets.
+- Default construction is nonthrowing. `assign(value)` requires nonthrowing move
+  construction/destruction and returns an allocation error, preserving the old
+  payload on failure. Check its `[[nodiscard]]` result. Clear with `any = Any()`.
+- `Any::cast<T>()` checks the concrete `TypedState<T>` with `dynamic_cast`.
+  Empty storage and type mismatches have separate fatal diagnostics; mismatches
+  print actual and expected RTTI names. `hasValue()` checks payload presence,
+  not whether a contained pointer or borrow is nonempty.
+- Curl/libuv handles are non-templated and own `Any userData`. Curl callbacks
+  check userdata for null, cast it to `Any*`, then use `cast<T>()`. Libuv callbacks
+  check the native handle and its data field for null, then use the static
+  `getUserData(nativeHandle)` accessor returning `Any&` and call `cast<T>()`.
+  Recover a stored `Borrowed<T>` first, then call `.get()` for tracked resource
+  access. Callback code does not manage payload destruction.
 - A borrow does not extend resource ownership. Premature resource closure fails
   fast while borrower registrations remain.
-- Libuv's internal `handle->data` stores `State*` directly. Its type is an
-  invariant controlled by the wrapper; callers must not overwrite the slot.
-  No `selfPtr`, `std::any`, or `safe::VoidPtr` is needed for internal recovery.
-- A `BorrowedAny` guarding an object must not be embedded as that object's
-  self-borrow. Registration-owned borrows guard separate callback targets.
+- Libuv's internal `State` embeds `Any selfPtr` containing its own `State*`.
+  Native `handle->data` points to this real `Any`. Recovery checks `State*`
+  through `selfPtr.cast<State*>()`, then checks the application payload through
+  `userData.cast<T>()`. Callers must not overwrite the native slot. The wrapper
+  retains `unique_ptr<State>` ownership; selfPtr owns only a raw pointer value,
+  not State or a borrower registration. Its allocation is checked before native
+  initialization. Close callbacks recover and delete State through selfPtr.
+- A borrow guarding an object must not be embedded as that object's self-borrow.
+  Registration-owned borrows guard separate callback targets.
 - Heap-allocated native-handle state provides stable addresses when wrappers
-  move. `Borrowed<T>` itself needs no allocation. `BorrowedAny` has an additional
+  move. `Borrowed<T>` itself needs no allocation. `Any` has an additional
   allocation for its typed state; do not recreate it on every callback.
 
 ## 1. Finish curl wrappers
 
 - [x] Move `CurlMultiHandle` and `CurlEasyHandle` fields into heap-allocated
   internal `State` objects, owned through `std::unique_ptr`.
-- [x] Give curl registrations stable, owned `BorrowedAny` callback userdata.
-  Both factories accept `create(BorrowedAny data)`; pass `{}` for no target.
-  `getData()` returns the embedded userdata's stable address. Easy creation sets
-  `CURLOPT_PRIVATE` to that address automatically. Configure other callback-data
-  slots explicitly together with their matching callbacks: curl's default I/O
-  callbacks expect `FILE*`, so blindly replacing their userdata would be unsafe.
+- [x] Give curl registrations stable, owned `Any userData`.
+  Both factories accept `create(Any userData)`; pass `{}` for no payload.
+  Populate an `Any` with checked `assign()` before moving it into creation.
+  `getUserDataPointer()` returns its stable address for C API options. Callbacks
+  perform their own null checks and use `static_cast<Any*>(userData)->cast<T>()`;
+  there is no curl static accessor. Easy creation sets `CURLOPT_PRIVATE`
+  automatically. Configure other callback-data slots
+  together with their matching callbacks: curl's default I/O callbacks expect
+  `FILE*`, so blindly replacing their userdata would be unsafe.
 - [x] Replace `createFromMulti()` with explicit easy-handle association methods:
 
   ```cpp
@@ -46,7 +62,7 @@ wrappers do not manage.
   std::error_code detach();
   ```
 
-  `create(data)` produces a detached easy handle. Configure it before `attach()`.
+  `create(userData)` produces a detached easy handle. Configure it before `attach()`.
   `detach()` removes it without destroying it. `close()` detaches if needed,
   then destroys it. Switching multis is permitted through `detach()` followed
   by `attach()`. Update tracked association only after the C operation succeeds;
@@ -61,7 +77,7 @@ wrappers do not manage.
 
 ### Curl userdata placement
 
-| C API slot | Borrowed target | Owner of the BorrowedAny |
+| C API slot | Target borrowed in Any | Owner of the Any |
 | --- | --- | --- |
 | `CURLMOPT_SOCKETDATA` | `FetchClient` | Multi-handle registration state |
 | `CURLMOPT_TIMERDATA` | `FetchClient` | Multi-handle registration state |
@@ -69,7 +85,7 @@ wrappers do not manage.
 | `CURLOPT_WRITEDATA` | `FetchState` | Easy-handle registration state |
 | `CURLOPT_PRIVATE` | `FetchState` | Easy-handle registration state |
 
-Slots referring to the same target can share one stable `BorrowedAny`. Curl only
+Slots referring to the same target can share one stable `Any`. Curl only
 borrows its address; the safe wrapper owns and destroys it. Distinguish multi
 callback `clientp` from socket-specific `socketp`: the latter is populated by
 `curl_multi_assign()`, which fetch currently does not use.
@@ -78,10 +94,13 @@ callback `clientp` from socket-specific `socketp`: the latter is populated by
 
 - [ ] Key `fetchStateMap` by `fetchStateID`, and let `FetchResponse` retain that ID
   rather than using `CURL*` as persistent response identity.
-- [ ] Store the easy registration's `BorrowedAny` address in `CURLOPT_PRIVATE`.
+- [ ] Use the easy registration's `Any` address, automatically stored in
+  `CURLOPT_PRIVATE`, for fetch completion lookup.
 - [ ] For a `CURLMsg`, use `msg->easy_handle` with
-  `curl_easy_getinfo(..., CURLINFO_PRIVATE, ...)`, recover `BorrowedAny*`, then
-  call `get<FetchState>()`. The recovered state provides its ID.
+  `curl_easy_getinfo(..., CURLINFO_PRIVATE, ...)`, then call
+  `static_cast<Any*>(userData)->cast<Borrowed<FetchState>>().get()` after checking
+  for null.
+  The recovered state provides its ID.
 - [ ] Account for `CURLINFO_PRIVATE`'s historical `char**` output convention;
   validate the result and userdata before recovery.
 - [ ] Establish private data, callbacks, and map registration before attachment
@@ -97,8 +116,7 @@ migration is useful because a response can outlive its native easy handle.
 ## 3. Add tracked service dependencies
 
 - [ ] Add tracked borrowing support to `FetchClient` and `FetchState` so
-  `Borrowed<FetchClient>` and `Borrowed<FetchState>` can be erased into
-  `BorrowedAny`.
+  `Borrowed<FetchClient>` and `Borrowed<FetchState>` can be stored in `Any`.
 - [ ] Add equivalent tracking where timeout, crypto, console, or other callback
   bindings retain native services.
 - [ ] Keep service addresses stable. Separate shutting down registrations from
@@ -109,16 +127,23 @@ migration is useful because a response can outlive its native easy handle.
 
 ## 4. Migrate libuv callback ownership
 
-The safe timer, poll, and async handles already have typed payloads and stable
-heap state. Their reserved native userdata slots point directly to internal
-`State` objects; application payloads are accessed through `getData()`.
+The safe timer, poll, and async handles are non-templated with stable heap state
+and `Any userData`. Their reserved native userdata slots point to the embedded
+`Any selfPtr`, which stores a non-owning `State*`. State recovery checks that
+pointer's type. `getUserData(nativeHandle)` returns `Any&`; callers use `cast<T>()`
+for payload checks. Casting native userdata directly to `Any*` is valid, but it
+contains the internal State pointer, not the application payload. Callbacks
+check the handle and data for null before access; both must still be live.
 
 - [ ] Replace `owned::UvHandle` and manually owned timeout timers with safe
   handles. Never overwrite their reserved native `handle->data` field.
-- [ ] Store service borrows in typed payloads; use `BorrowedAny` where an erased
-  target is needed. Timer/async callbacks borrow their service. Poll payloads
-  retain both the service borrow and socket value.
-- [ ] Recover payloads through the safe handle's `getData()` accessor.
+- [ ] Store service borrows or owned structs containing borrows in `Any` through
+  checked `assign()` calls. Timer/async callbacks borrow their service. Poll
+  payloads retain both the service borrow and socket value. Timeout payloads
+  retain the service borrow and timer ID; crypto requests own their work data.
+- [ ] Check the native handle and its data field for null, then recover payloads
+  with `getUserData(nativeHandle).cast<T>()`. For compound payloads, access each
+  borrowed member with `.get()`.
 - [ ] Keep payloads and their borrows alive until the libuv close callback deletes
   internal handle state. Do not separately delete embedded userdata.
 - [ ] Replace default-construction/move-assignment patterns with direct
@@ -144,9 +169,9 @@ heap state. Their reserved native userdata slots point directly to internal
 - [ ] Replace borrowed QuickJS opaque userdata with registration-owned tracked
   borrows where appropriate. Do not embed a context borrow in a JS-owned carrier
   whose finalizer requires closing that same context to run.
-- [ ] Replace owned `VoidPtr` payloads separately. For example, JS-owned
-  `FetchResponse` needs explicit owned storage and finalizer cleanup, not merely
-  a `BorrowedAny` substitute.
+- [ ] Replace owned `VoidPtr` payloads with `Any` owning the corresponding value.
+  For example, JS-owned `FetchResponse` needs an owned payload with finalizer
+  cleanup; an erased borrow alone would not replace its ownership.
 
 ## 6. Make teardown contracts match the new tracking
 
