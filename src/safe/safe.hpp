@@ -7,11 +7,13 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <source_location>
 #include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <typeinfo>
 #include <utility>
 #include <variant>
@@ -54,6 +56,91 @@ struct PrintArg {
 void print(std::ostream& out, std::span<const PrintArg> printArgs) noexcept;
 
 void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
+
+// Move-only, type-erased owning storage. Pointer payloads do not own their
+// targets; store Borrowed<T> for tracked dependencies or unique_ptr for ownership.
+// assign() requires nonthrowing payload moves and preserves the old payload on
+// allocation failure. Constructing its by-value argument can throw before entry.
+// Clear stored contents with any = Any(); moving Any never allocates.
+class Any {
+public:
+    Any() noexcept = default;
+
+    ~Any() = default;
+    Any(const Any&) = delete;
+    Any& operator=(const Any&) = delete;
+    Any(Any&&) noexcept = default;
+    Any& operator=(Any&&) noexcept = default;
+
+    [[nodiscard]] bool hasValue() const noexcept {
+        return state != nullptr;
+    }
+
+    template <typename T> [[nodiscard]] T& cast() noexcept {
+        if (state == nullptr) {
+            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                                 ": Any.cast: storage is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        TypedState<T>* typedState = dynamic_cast<TypedState<T>*>(state.get());
+        if (typedState == nullptr) {
+            const State* actualState = state.get();
+            print(std::cerr,
+                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
+                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return typedState->value;
+    }
+
+    template <typename T> [[nodiscard]] const T& cast() const noexcept {
+        if (state == nullptr) {
+            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                                 ": Any.cast: storage is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        const TypedState<T>* typedState = dynamic_cast<const TypedState<T>*>(state.get());
+        if (typedState == nullptr) {
+            const State* actualState = state.get();
+            print(std::cerr,
+                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
+                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return typedState->value;
+    }
+
+    template <typename T> [[nodiscard]] std::error_code assign(T value) noexcept {
+        static_assert(std::is_nothrow_move_constructible_v<T>,
+            "Any payloads must be nothrow move-constructible");
+        static_assert(std::is_nothrow_destructible_v<T>,
+            "Any payloads must be nothrow destructible");
+        try {
+            std::unique_ptr<State> replacement = std::make_unique<TypedState<T>>(std::move(value));
+            state = std::move(replacement);
+            return {};
+        } catch (const std::bad_alloc&) {
+            return std::make_error_code(std::errc::not_enough_memory);
+        }
+    }
+
+private:
+    struct State {
+        virtual ~State() = default;
+    };
+
+    template <typename T> struct TypedState : State {
+        TypedState(T value) noexcept : value(std::move(value)) {}
+
+        T value = {};
+    };
+
+    std::unique_ptr<State> state = nullptr;
+};
 
 class Borrower {
     struct Iterator {

@@ -20,12 +20,11 @@ wrappers do not manage.
   separate diagnostics; mismatches print actual and expected RTTI names.
 - A borrow does not extend resource ownership. Premature resource closure fails
   fast while borrower registrations remain.
-- Internal callback state can embed `std::any selfPtr`, initialized with its own
-  typed `State*`. C userdata points to that embedded object; checked
-  `std::any_cast<State*>` recovers the state. No `safe::VoidPtr` is needed.
-- `selfPtr` checks type, not lifetime. A `BorrowedAny` guarding an object must not
-  be embedded as that object's self-borrow. Registration-owned borrows guard
-  separate callback targets.
+- Libuv's internal `handle->data` stores `State*` directly. Its type is an
+  invariant controlled by the wrapper; callers must not overwrite the slot.
+  No `selfPtr`, `std::any`, or `safe::VoidPtr` is needed for internal recovery.
+- A `BorrowedAny` guarding an object must not be embedded as that object's
+  self-borrow. Registration-owned borrows guard separate callback targets.
 - Heap-allocated native-handle state provides stable addresses when wrappers
   move. `Borrowed<T>` itself needs no allocation. `BorrowedAny` has an additional
   allocation for its typed state; do not recreate it on every callback.
@@ -111,7 +110,8 @@ migration is useful because a response can outlive its native easy handle.
 ## 4. Migrate libuv callback ownership
 
 The safe timer, poll, and async handles already have typed payloads and stable
-heap state. Their internal `selfPtr` remains type-checking-only.
+heap state. Their reserved native userdata slots point directly to internal
+`State` objects; application payloads are accessed through `getData()`.
 
 - [ ] Replace `owned::UvHandle` and manually owned timeout timers with safe
   handles. Never overwrite their reserved native `handle->data` field.

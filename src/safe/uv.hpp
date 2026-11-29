@@ -9,7 +9,6 @@
 #include <uv/unix.h>
 #endif
 
-#include <any>
 #include <array>
 #include <exception>
 #include <expected>
@@ -54,7 +53,8 @@ private:
 };
 
 // Handles own their callback payload T. All operations require the loop's owner
-// thread. Native handle->data is reserved for internal state; callbacks recover
+// thread. Native handle->data is reserved for the internal State*; only these
+// wrappers initialize and recover that pointer. Application callbacks recover
 // their payload with getData(nativeHandle). Only pass this wrapper's live native
 // handles to getData(), and do not call uv_close() on them directly.
 // Payloads and loop borrows survive close() until the native close callback runs.
@@ -71,7 +71,7 @@ public:
             if (status != 0) {
                 return std::unexpected(std::error_code(status, uvErrorCategory()));
             }
-            state->uvTimerHandle.data = &state->selfPtr;
+            state->uvTimerHandle.data = state.get();
             UvTimerHandle uvTimerHandle;
             uvTimerHandle.state = std::move(state);
             return uvTimerHandle;
@@ -111,14 +111,7 @@ public:
         }
         uv_close(reinterpret_cast<uv_handle_t*>(&state.release()->uvTimerHandle),
             [](uv_handle_t* uvHandle) noexcept {
-                State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvHandle->data));
-                if (state == nullptr || *state == nullptr) {
-                    print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                         ": UvTimerHandle close callback: invalid state\n"}));
-                    printStackTrace(std::cerr, 1, 30);
-                    std::terminate();
-                }
-                delete *state;
+                delete static_cast<State*>(uvHandle->data);
             });
         return {};
     }
@@ -147,28 +140,20 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvTimerHandle->data));
-        if (state == nullptr || *state == nullptr) {
-            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                 ": UvTimerHandle.getData: invalid state\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return (*state)->data;
+        State* state = static_cast<State*>(uvTimerHandle->data);
+        return state->data;
     }
 
 private:
     UvTimerHandle() noexcept = default;
 
     struct State {
-        State(Borrowed<UvLoop> uvLoop, T data)
-            : uvLoop(std::move(uvLoop)), data(std::move(data)), selfPtr(this) {}
+        State(Borrowed<UvLoop> uvLoop, T data) : uvLoop(std::move(uvLoop)), data(std::move(data)) {}
 
         Borrowed<UvLoop> uvLoop = {};
         uv_timer_t uvTimerHandle = {};
         Borrower borrowers = {};
         T data = {};
-        std::any selfPtr = {};
     };
     std::unique_ptr<State> state = nullptr;
 };
@@ -185,7 +170,7 @@ public:
             if (status != 0) {
                 return std::unexpected(std::error_code(status, uvErrorCategory()));
             }
-            state->uvPollHandle.data = &state->selfPtr;
+            state->uvPollHandle.data = state.get();
             UvPollHandle uvPollHandle;
             uvPollHandle.state = std::move(state);
             return uvPollHandle;
@@ -225,14 +210,7 @@ public:
         }
         uv_close(reinterpret_cast<uv_handle_t*>(&state.release()->uvPollHandle),
             [](uv_handle_t* uvHandle) noexcept {
-                State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvHandle->data));
-                if (state == nullptr || *state == nullptr) {
-                    print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                         ": UvPollHandle close callback: invalid state\n"}));
-                    printStackTrace(std::cerr, 1, 30);
-                    std::terminate();
-                }
-                delete *state;
+                delete static_cast<State*>(uvHandle->data);
             });
         return {};
     }
@@ -261,28 +239,20 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvPollHandle->data));
-        if (state == nullptr || *state == nullptr) {
-            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                 ": UvPollHandle.getData: invalid state\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return (*state)->data;
+        State* state = static_cast<State*>(uvPollHandle->data);
+        return state->data;
     }
 
 private:
     UvPollHandle() noexcept = default;
 
     struct State {
-        State(Borrowed<UvLoop> uvLoop, T data)
-            : uvLoop(std::move(uvLoop)), data(std::move(data)), selfPtr(this) {}
+        State(Borrowed<UvLoop> uvLoop, T data) : uvLoop(std::move(uvLoop)), data(std::move(data)) {}
 
         Borrowed<UvLoop> uvLoop = {};
         uv_poll_t uvPollHandle = {};
         Borrower borrowers = {};
         T data = {};
-        std::any selfPtr = {};
     };
     std::unique_ptr<State> state = nullptr;
 };
@@ -299,7 +269,7 @@ public:
             if (status != 0) {
                 return std::unexpected(std::error_code(status, uvErrorCategory()));
             }
-            state->uvAsyncHandle.data = &state->selfPtr;
+            state->uvAsyncHandle.data = state.get();
             UvAsyncHandle uvAsyncHandle;
             uvAsyncHandle.state = std::move(state);
             return uvAsyncHandle;
@@ -339,14 +309,7 @@ public:
         }
         uv_close(reinterpret_cast<uv_handle_t*>(&state.release()->uvAsyncHandle),
             [](uv_handle_t* uvHandle) noexcept {
-                State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvHandle->data));
-                if (state == nullptr || *state == nullptr) {
-                    print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                         ": UvAsyncHandle close callback: invalid state\n"}));
-                    printStackTrace(std::cerr, 1, 30);
-                    std::terminate();
-                }
-                delete *state;
+                delete static_cast<State*>(uvHandle->data);
             });
         return {};
     }
@@ -375,28 +338,20 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        State* const* state = std::any_cast<State*>(static_cast<std::any*>(uvAsyncHandle->data));
-        if (state == nullptr || *state == nullptr) {
-            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                 ": UvAsyncHandle.getData: invalid state\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return (*state)->data;
+        State* state = static_cast<State*>(uvAsyncHandle->data);
+        return state->data;
     }
 
 private:
     UvAsyncHandle() noexcept = default;
 
     struct State {
-        State(Borrowed<UvLoop> uvLoop, T data)
-            : uvLoop(std::move(uvLoop)), data(std::move(data)), selfPtr(this) {}
+        State(Borrowed<UvLoop> uvLoop, T data) : uvLoop(std::move(uvLoop)), data(std::move(data)) {}
 
         Borrowed<UvLoop> uvLoop = {};
         uv_async_t uvAsyncHandle = {};
         Borrower borrowers = {};
         T data = {};
-        std::any selfPtr = {};
     };
     std::unique_ptr<State> state = nullptr;
 };

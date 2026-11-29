@@ -140,7 +140,7 @@ std::expected<CurlEasyHandle, std::error_code> CurlEasyHandle::create(BorrowedAn
             return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
         }
         const CURLcode curlCode =
-            curl_easy_setopt(curlEasyHandle.get(), CURLOPT_PRIVATE, curlEasyHandle.getData());
+            curl_easy_setopt(curlEasyHandle.get(), CURLOPT_PRIVATE, &curlEasyHandle.getData());
         if (curlCode != CURLE_OK) {
             return std::unexpected(std::error_code(static_cast<int>(curlCode),
                 curlErrorCategory()));
