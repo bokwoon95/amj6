@@ -84,9 +84,9 @@ std::error_code CurlMultiHandle::close(std::source_location sourceLocation) noex
     if (ownedCurlMultiHandle == nullptr) {
         return {};
     }
-    const CURLMcode code = curl_multi_cleanup(ownedCurlMultiHandle);
-    if (code != CURLM_OK) {
-        return std::error_code(static_cast<int>(code), curlMErrorCategory());
+    const CURLMcode curlMCode = curl_multi_cleanup(ownedCurlMultiHandle);
+    if (curlMCode != CURLM_OK) {
+        return std::error_code(static_cast<int>(curlMCode), curlMErrorCategory());
     }
     ownedCurlMultiHandle = nullptr;
     return {};
@@ -128,10 +128,10 @@ CurlEasyHandle::createFromMulti(Borrowed<CurlMultiHandle> curlMultiHandle) noexc
     if (curlEasyHandle.ownedCurlEasyHandle == nullptr) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
-    const CURLMcode code =
+    const CURLMcode curlMCode =
         curl_multi_add_handle(curlMultiHandle.get(), curlEasyHandle.ownedCurlEasyHandle);
-    if (code != CURLM_OK) {
-        return std::unexpected(std::error_code(static_cast<int>(code), curlMErrorCategory()));
+    if (curlMCode != CURLM_OK) {
+        return std::unexpected(std::error_code(static_cast<int>(curlMCode), curlMErrorCategory()));
     }
     curlEasyHandle.curlMultiHandle = std::move(curlMultiHandle);
     return curlEasyHandle;
