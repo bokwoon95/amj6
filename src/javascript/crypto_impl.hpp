@@ -1,7 +1,9 @@
 #pragma once
 
 #include "errors/errors.hpp"
-#include "owned/quickjs.hpp"
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
+#include "safe/uv.hpp"
 
 #include <quickjs.h>
 #include <uv.h>
@@ -14,7 +16,7 @@
 
 namespace amj::javascript {
 namespace errors = amj::errors;
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 
 // Host-owned digest service, constructed on the context/loop's owner thread.
 // Neither the context nor the initialized libuv loop is owned or run here.
@@ -32,22 +34,28 @@ namespace owned = amj::owned;
 // Promises are not settled. Work is not canceled. Keep driving the borrowed
 // loop until queued work/completions finish before closing/destroying the loop.
 // Detached completions only free native storage and no longer borrow this owner
-// or its context. Keep this object alive through context/runtime destruction.
+// or its context, but retain their own loop borrow until completion. Shutdown
+// releases the service-level context/loop borrows. Keep this object alive through
+// context/runtime destruction for JS carrier finalization.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 struct Crypto {
-    JSRuntime* jsRuntime = nullptr;
-    JSContext* jsContext = nullptr;
-    uv_loop_t* uvLoop = nullptr;
+    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
+    safe::Borrowed<safe::UvLoop> uvLoop = {};
+    safe::Borrower borrowers = {};
+
+    [[nodiscard]] Crypto* get() const noexcept;
+    [[nodiscard]] safe::Borrowed<Crypto> borrow() noexcept;
     std::function<void(JSContext*)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
-    std::map<uv_work_t*, owned::JSValue> pendingDigests =
+    std::map<uv_work_t*, safe::QuickJSValue> pendingDigests =
         {}; // Host-owned JS references; released on completion/shutdown.
     bool shuttingDown = false;
 
     Crypto() = default;
     // Validation failures are returned; allocation exceptions propagate.
-    static std::expected<std::unique_ptr<Crypto>, errors::Error> create(JSContext* jsContext,
-        uv_loop_t* uvLoop, std::function<void(JSContext*)> jsExecutePendingJobs);
+    static std::expected<std::unique_ptr<Crypto>, errors::Error>
+    create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
+        std::function<void(JSContext*)> jsExecutePendingJobs);
     ~Crypto();
     Crypto(const Crypto&) = delete;
     Crypto& operator=(const Crypto&) = delete;

@@ -1,35 +1,38 @@
 #include "timeout_impl.hpp"
 
 #include "errors/errors.hpp"
-#include "owned/quickjs.hpp"
-#include "owned/uv.hpp"
-#include "void_ptr/void_ptr.hpp"
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
+#include "safe/uv.hpp"
 
 #include <quickjs.h>
 #include <uv.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <source_location>
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace amj::javascript {
 namespace errors = amj::errors;
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 namespace this_thread = std::this_thread;
-namespace void_ptr = amj::void_ptr;
 
 namespace {
 
@@ -39,7 +42,7 @@ std::mutex timeoutClassIDMutex = {};
 std::map<JSRuntime*, JSClassID> timeoutClassIDMap = {};
 
 struct TimerData {
-    Timeout* timeout = nullptr; // Borrowed.
+    safe::Borrowed<Timeout> timeout = {};
     int32_t timerID = 0;
 };
 
@@ -50,19 +53,13 @@ Timeout::Timer::~Timer() {
 }
 
 void Timeout::Timer::close() {
-    uv_timer_t* uvTimerHandle = std::exchange(ownedUvTimerHandle, nullptr);
-    if (uvTimerHandle == nullptr) {
-        return;
-    }
-    uv_close(reinterpret_cast<uv_handle_t*>(uvTimerHandle), [](uv_handle_t* uvHandle) {
-        delete static_cast<void_ptr::VoidPtr*>(uvHandle->data);
-        delete reinterpret_cast<uv_timer_t*>(uvHandle);
-    });
+    uvTimerHandle.reset();
 }
 
-std::expected<std::unique_ptr<Timeout>, errors::Error> Timeout::create(JSContext* jsContext,
-    uv_loop_t* uvLoop, std::function<void(JSContext*)> jsExecutePendingJobs) {
-    if (jsContext == nullptr || uvLoop == nullptr || !jsExecutePendingJobs) {
+std::expected<std::unique_ptr<Timeout>, errors::Error>
+Timeout::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<safe::UvLoop> uvLoop, std::function<void(JSContext*)> jsExecutePendingJobs) {
+    if (!quickJSContext || !uvLoop || !jsExecutePendingJobs) {
         return std::unexpected(errors::Error{
             .errorCode = std::make_error_code(std::errc::invalid_argument),
             .errorMessage = std::make_shared<const std::string>(
@@ -72,15 +69,28 @@ std::expected<std::unique_ptr<Timeout>, errors::Error> Timeout::create(JSContext
     }
     std::unique_ptr<Timeout> timeout = std::make_unique<Timeout>();
     timeout->ownerThreadID = this_thread::get_id();
-    timeout->jsRuntime = JS_GetRuntime(jsContext);
-    timeout->jsContext = jsContext;
-    timeout->uvLoop = uvLoop;
+    timeout->quickJSContext = std::move(quickJSContext);
+    timeout->uvLoop = std::move(uvLoop);
     timeout->jsExecutePendingJobs = std::move(jsExecutePendingJobs);
     return timeout;
 }
 
+Timeout* Timeout::get() const noexcept {
+    return const_cast<Timeout*>(this);
+}
+
+safe::Borrowed<Timeout> Timeout::borrow() noexcept {
+    return safe::Borrowed<Timeout>(std::source_location::current(), borrowers, this);
+}
+
 Timeout::~Timeout() {
     shutdown();
+    if (!borrowers.empty()) {
+        safe::print(std::cerr,
+            std::to_array<safe::PrintArg>({"Timeout destroyed with outstanding borrowers\n"}));
+        safe::printStackTrace(std::cerr, 1, 30);
+        std::terminate();
+    }
 }
 
 void Timeout::shutdown() {
@@ -94,6 +104,8 @@ void Timeout::shutdown() {
     }
     shuttingDown = true;
     timerMap.clear();
+    quickJSContext.reset();
+    uvLoop.reset();
 }
 
 JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc, JSValueConst* argv,
@@ -102,11 +114,9 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
         if (this_thread::get_id() != timeout.ownerThreadID) {
             std::terminate(); // Even creating a JS exception requires the owner thread.
         }
-        if (jsContext != timeout.jsContext) {
-            return JS_ThrowInternalError(jsContext, "timeoutSet: wrong context");
-        }
-        if (timeout.shuttingDown) {
-            return JS_ThrowInternalError(jsContext, "timeoutSet: owner is shut down");
+        if (timeout.shuttingDown || jsContext != timeout.quickJSContext.get()) {
+            return JS_ThrowInternalError(jsContext,
+                "timeoutSet: wrong context or owner is shut down");
         }
         if (argc < 2) {
             return JS_ThrowTypeError(jsContext,
@@ -117,7 +127,8 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
         if (!JS_IsFunction(jsContext, argv[0])) {
             return JS_ThrowTypeError(jsContext, "timeoutSet: arg0: callback not a function");
         }
-        owned::JSValue callback(jsContext, JS_DupValue(jsContext, argv[0]));
+        safe::QuickJSValue callback(safe::QuickJSContext::borrow(jsContext),
+            JS_DupValue(jsContext, argv[0]));
 
         // Get delayMs number.
         if (!JS_IsNumber(argv[1])) {
@@ -152,29 +163,35 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
         }
         const int32_t timerID = timeout.timerIDCounter;
 
-        owned::UvHandle<uv_timer_t> uvTimerHandle(std::make_unique<uv_timer_t>());
-        status = uv_timer_init(timeout.uvLoop, uvTimerHandle.get());
-        if (status != 0) {
-            return JS_ThrowInternalError(jsContext, "timeoutSet: uv_timer_init: %s",
-                uv_strerror(status));
-        }
-        uvTimerHandle.setInitialized();
-        uvTimerHandle.get()->data = new void_ptr::VoidPtr(TimerData{
-            .timeout = &timeout,
+        safe::Any userData;
+        const std::error_code errorCode = userData.assign(TimerData{
+            .timeout = timeout.borrow(),
             .timerID = timerID,
         });
+        if (errorCode) {
+            return JS_ThrowOutOfMemory(jsContext);
+        }
+        std::expected<safe::UvTimerHandle, std::error_code> timerResult =
+            safe::UvTimerHandle::create(timeout.uvLoop.borrow(), std::move(userData));
+        if (!timerResult.has_value()) {
+            return JS_ThrowInternalError(jsContext, "timeoutSet: timer creation: %s",
+                timerResult.error().message().c_str());
+        }
         timeout.timerMap.try_emplace(timerID);
         Timeout::Timer& timer = timeout.timerMap.at(timerID);
         timer.callback = std::move(callback);
-        timer.ownedUvTimerHandle = uvTimerHandle.release();
+        timer.uvTimerHandle.emplace(std::move(timerResult.value()));
         // Libuv caches loop time. Refresh it so delays start at registration,
         // even if the host has been executing JS for a long time this turn.
-        uv_update_time(timeout.uvLoop);
+        uv_update_time(timeout.uvLoop.get());
         const auto uvTimerCallback = [](uv_timer_t* uvTimerHandle) noexcept {
             try {
+                if (uvTimerHandle == nullptr || uvTimerHandle->data == nullptr) {
+                    std::terminate();
+                }
                 const TimerData& timerData =
-                    static_cast<void_ptr::VoidPtr*>(uvTimerHandle->data)->cast<TimerData>();
-                Timeout* timeout = timerData.timeout;
+                    safe::UvTimerHandle::getUserData(uvTimerHandle).cast<TimerData>();
+                Timeout* timeout = timerData.timeout.get();
                 const std::map<int32_t, Timeout::Timer>::node_type mapNode =
                     timeout->timerMap.extract(timerData.timerID);
                 if (mapNode.empty()) {
@@ -186,18 +203,18 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
                 timer.close();
 
                 // Call the callback and discard the result.
-                const JSValue result =
-                    JS_Call(timeout->jsContext, timer.callback.get(), JS_UNDEFINED, 0, nullptr);
-                JS_FreeValue(timeout->jsContext, result);
+                const JSValue result = JS_Call(timeout->quickJSContext.get(), timer.callback.get(),
+                    JS_UNDEFINED, 0, nullptr);
+                JS_FreeValue(timeout->quickJSContext.get(), result);
                 timer.callback.reset();
 
                 // Let the host report any JS exceptions and execute pending Promise jobs.
-                timeout->jsExecutePendingJobs(timeout->jsContext);
+                timeout->jsExecutePendingJobs(timeout->quickJSContext.get());
             } catch (...) {
                 std::terminate();
             }
         };
-        status = uv_timer_start(timer.ownedUvTimerHandle, uvTimerCallback,
+        status = uv_timer_start(timer.uvTimerHandle.value().get(), uvTimerCallback,
             static_cast<uint64_t>(delayMs), 0);
         if (status != 0) {
             timeout.timerMap.erase(timerID);
@@ -223,8 +240,9 @@ JSValue timeoutClear(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         if (this_thread::get_id() != timeout.ownerThreadID) {
             std::terminate();
         }
-        if (jsContext != timeout.jsContext) {
-            return JS_ThrowInternalError(jsContext, "timeoutClear: wrong context");
+        if (timeout.shuttingDown || jsContext != timeout.quickJSContext.get()) {
+            return JS_ThrowInternalError(jsContext,
+                "timeoutClear: wrong context or owner is shut down");
         }
         if (argc < 1) {
             return JS_ThrowTypeError(jsContext, "timeoutClear: requires 1 argument (%d provided)",
@@ -265,7 +283,7 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout) {
         if (this_thread::get_id() != timeout.ownerThreadID) {
             std::terminate();
         }
-        if (jsContext != timeout.jsContext || timeout.shuttingDown) {
+        if (timeout.shuttingDown || jsContext != timeout.quickJSContext.get()) {
             JS_ThrowInternalError(jsContext,
                 "createTimeoutImplModule: wrong context or owner is shut down");
             return nullptr;
@@ -300,8 +318,7 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout) {
                 .class_name = "Timeout",
                 .finalizer =
                     [](JSRuntime* /* jsRuntime */, JSValue value) noexcept {
-                        delete static_cast<void_ptr::VoidPtr*>(JS_GetOpaque(value,
-                            JS_GetClassID(value)));
+                        delete static_cast<safe::Any*>(JS_GetOpaque(value, JS_GetClassID(value)));
                     },
                 .gc_mark = nullptr, // Callback references belong to the host-owned Timeout.
                 .call = nullptr,
@@ -315,18 +332,24 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout) {
         }
 
         // Create a modulePrivateValue JSValue and assign the Timeout* to it.
-        owned::JSValue modulePrivateValue(jsContext,
+        safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
             JS_NewObjectProtoClass(jsContext, JS_NULL, timeoutClassID));
         if (JS_IsException(modulePrivateValue.get())) {
             return nullptr;
         }
-        void_ptr::VoidPtr* voidPtr = new void_ptr::VoidPtr(&timeout);
-        int status = JS_SetOpaque(modulePrivateValue.get(), voidPtr);
+        std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
+        const std::error_code errorCode = userData->assign(timeout.borrow());
+        if (errorCode) {
+            JS_ThrowOutOfMemory(jsContext);
+            return nullptr;
+        }
+        int status = JS_SetOpaque(modulePrivateValue.get(), userData.get());
         if (status < 0) {
-            delete voidPtr;
             JS_ThrowInternalError(jsContext, "Could not attach Timeout");
             return nullptr;
         }
+
+        std::ignore = userData.release();
 
         // Define the function entries to register.
         struct FunctionEntry {
@@ -351,7 +374,7 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout) {
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:timeout_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
                 // Extract the modulePrivateValue from the jsContext.
-                const owned::JSValue modulePrivateValue(jsContext,
+                const safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
                     JS_GetModulePrivateValue(jsContext, jsModuleDef));
                 if (JS_IsException(modulePrivateValue.get())) {
                     return -1;
@@ -366,8 +389,9 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout) {
                     if (timeoutData == nullptr) {
                         return JS_EXCEPTION;
                     }
-                    Timeout* timeout =
-                        static_cast<const void_ptr::VoidPtr*>(timeoutData)->cast<Timeout*>();
+                    Timeout* timeout = static_cast<const safe::Any*>(timeoutData)
+                                           ->cast<safe::Borrowed<Timeout>>()
+                                           .get();
                     if (magic < 0 || static_cast<std::size_t>(magic) >= functionEntries.size()) {
                         return JS_ThrowInternalError(jsContext, "Invalid timeout function index");
                     }

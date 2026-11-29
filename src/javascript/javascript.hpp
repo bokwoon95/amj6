@@ -1,6 +1,6 @@
 #pragma once
 
-#include "owned/quickjs.hpp"
+#include "safe/quickjs.hpp"
 
 #include <cstdint>
 #include <quickjs.h>
@@ -15,9 +15,9 @@
 #include <vector>
 
 namespace amj::javascript {
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 
-owned::JSValue jsNewError(JSContext* jsContext, std::string name, std::string message);
+safe::QuickJSValue jsNewError(JSContext* jsContext, std::string name, std::string message);
 
 // An in-memory JSON tree, not serialized JSON text. Numbers must be finite.
 // MSVC map moves can allocate; implicit moves may throw and callers handle allocation failures.

@@ -96,11 +96,6 @@ set(amj_test_filters)
 add_library(amj_integers STATIC src/integers/integers.cpp)
 list(APPEND amj_libraries amj_integers)
 
-## == src/void_ptr == ##
-
-add_library(amj_void_ptr STATIC src/void_ptr/void_ptr.cpp)
-list(APPEND amj_libraries amj_void_ptr)
-
 ## == src/safe == ##
 
 add_library(amj_safe STATIC src/safe/safe.cpp)
@@ -118,15 +113,6 @@ target_link_libraries(amj_safe_uv PUBLIC amj_safe $<IF:$<TARGET_EXISTS:libuv::uv
 add_library(amj_safe_curl STATIC src/safe/curl.cpp)
 list(APPEND amj_libraries amj_safe_curl)
 target_link_libraries(amj_safe_curl PUBLIC amj_safe CURL::libcurl)
-
-## == src/owned == ##
-
-add_library(amj_owned STATIC
-    src/owned/quickjs.cpp
-    src/owned/uv.cpp
-)
-list(APPEND amj_libraries amj_owned)
-target_link_libraries(amj_owned PUBLIC amj_void_ptr qjs CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
 
 ## == src/errors == ##
 
@@ -208,7 +194,7 @@ add_library(amj_javascript STATIC
     src/javascript/fetch_impl.d.ts
 )
 list(APPEND amj_libraries amj_javascript)
-target_link_libraries(amj_javascript PUBLIC amj_errors qjs amj_void_ptr PRIVATE amj_integers Threads::Threads ada::ada httplib::httplib OpenSSL::SSL OpenSSL::Crypto CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
+target_link_libraries(amj_javascript PUBLIC amj_errors amj_safe_quickjs amj_safe_uv amj_safe_curl PRIVATE amj_integers Threads::Threads ada::ada httplib::httplib OpenSSL::SSL OpenSSL::Crypto CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
 if(BUILD_TESTING)
     list(APPEND amj_test_libraries amj_javascript)
     list(APPEND amj_test_sources src/javascript/text_test.cpp)

@@ -1,22 +1,23 @@
 #pragma once
 
 #include "errors/errors.hpp"
-#include "javascript.hpp"
-#include "owned/quickjs.hpp"
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
+#include "safe/uv.hpp"
 
 #include <quickjs.h>
-#include <uv.h>
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <thread>
 
 namespace amj::javascript {
 namespace errors = amj::errors;
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 
 // Owner-managed, one per context/loop pair. Neither the context nor the loop is
 // owned or run here. All operations and destruction require the constructing
@@ -33,8 +34,9 @@ namespace owned = amj::owned;
 //
 // shutdown() releases pending timers' JS values and starts native handle closure;
 // an executing callback keeps its local JS references until it returns.
-// shutdown() does not run the loop or wait for close callbacks. Those callbacks only
-// delete native storage and no longer borrow this object or the context.
+// shutdown() releases service-level context/loop borrows but does not run the
+// loop or wait for close callbacks. Native registrations retain service and loop
+// borrows until those callbacks delete their storage; they do not retain JS values.
 // The host must call shutdown() while the context/runtime are alive, stop JS
 // execution, and keep this object alive through context/runtime destruction.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
@@ -42,16 +44,19 @@ namespace owned = amj::owned;
 struct Timeout {
     // One setTimeout() registration.
     struct Timer {
-        owned::JSValue callback = {};
-        uv_timer_t* ownedUvTimerHandle = nullptr;
+        safe::QuickJSValue callback = {};
+        std::optional<safe::UvTimerHandle> uvTimerHandle = {};
 
         ~Timer();
         void close();
     };
 
-    JSRuntime* jsRuntime = nullptr;
-    JSContext* jsContext = nullptr;
-    uv_loop_t* uvLoop = nullptr;
+    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
+    safe::Borrowed<safe::UvLoop> uvLoop = {};
+    safe::Borrower borrowers = {};
+
+    [[nodiscard]] Timeout* get() const noexcept;
+    [[nodiscard]] safe::Borrowed<Timeout> borrow() noexcept;
     std::function<void(JSContext*)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
     int32_t timerIDCounter = 0; // Last allocated timer ID; allocation starts at 1.
@@ -62,8 +67,9 @@ struct Timeout {
     Timeout() = default;
     // Returns validation failures; allocation exceptions propagate. Does not
     // initialize or run the borrowed loop; supply an initialized loop.
-    static std::expected<std::unique_ptr<Timeout>, errors::Error> create(JSContext* jsContext,
-        uv_loop_t* uvLoop, std::function<void(JSContext*)> jsExecutePendingJobs);
+    static std::expected<std::unique_ptr<Timeout>, errors::Error>
+    create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
+        std::function<void(JSContext*)> jsExecutePendingJobs);
     ~Timeout();
     Timeout(const Timeout&) = delete;
     Timeout& operator=(const Timeout&) = delete;

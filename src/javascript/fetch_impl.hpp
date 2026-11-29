@@ -1,9 +1,10 @@
 #pragma once
 
 #include "errors/errors.hpp"
-#include "owned/quickjs.hpp"
-#include "owned/uv.hpp"
-#include "void_ptr/void_ptr.hpp"
+#include "safe/curl.hpp"
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
+#include "safe/uv.hpp"
 
 #include <curl/curl.h>
 #include <curl/multi.h>
@@ -25,9 +26,8 @@
 
 namespace amj::javascript {
 namespace errors = amj::errors;
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 namespace this_thread = std::this_thread;
-namespace void_ptr = amj::void_ptr;
 
 enum class CurlTransferStatus : std::uint8_t {
     NotStarted,
@@ -59,11 +59,12 @@ struct FetchState {
 
     uint64_t fetchStateID = 0;
 
-    void_ptr::VoidPtr curlVoidPtr = {};
+    safe::Borrower borrowers = {};
 
-    CURLM* curlMultiHandle = nullptr;
+    [[nodiscard]] FetchState* get() const noexcept;
+    [[nodiscard]] safe::Borrowed<FetchState> borrow() noexcept;
 
-    CURL* ownedCurlEasyHandle = nullptr;
+    std::optional<safe::CurlEasyHandle> curlEasyHandle = {};
 
     errors::Error error = {};
 
@@ -97,9 +98,9 @@ struct FetchState {
 
     bool responseRedirecting = false;
 
-    owned::JSPromise responseReadyPromise = {};
+    safe::QuickJSPromise responseReadyPromise = {};
 
-    std::optional<owned::JSPromise> responseReadPromise = {};
+    std::optional<safe::QuickJSPromise> responseReadPromise = {};
 
     [[nodiscard]] errors::Error close() noexcept;
 
@@ -110,11 +111,14 @@ struct FetchState {
         void* userdata) noexcept;
 };
 
+// Host-owned at a stable address. close() shuts down registrations and releases
+// context dependencies; drain libuv and finalize JS carriers before destruction.
+// Failed creation can still leave native-only deferred closures to drain.
 class FetchClient {
 public:
-    static std::expected<std::unique_ptr<FetchClient>, errors::Error> create(JSContext& jsContext,
-        uv_loop_t& uvLoop, errors::Error& pendingError,
-        std::function<void(JSContext&)> jsExecutePendingJobs);
+    static std::expected<std::unique_ptr<FetchClient>, errors::Error>
+    create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
+        errors::Error& pendingError, std::function<void(JSContext&)> jsExecutePendingJobs);
 
     ~FetchClient();
     FetchClient(const FetchClient&) = delete;
@@ -126,7 +130,10 @@ public:
 
     errors::Error& pendingError;
 
-    std::map<CURL*, FetchState> fetchStateMap = {};
+    std::map<uint64_t, FetchState> fetchStateMap = {};
+
+    [[nodiscard]] FetchClient* get() const noexcept;
+    [[nodiscard]] safe::Borrowed<FetchClient> borrow() noexcept;
 
     [[nodiscard]] errors::Error close() noexcept;
 
@@ -135,15 +142,18 @@ public:
     static JSValue send(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv);
 
 private:
-    FetchClient(JSContext& jsContext, uv_loop_t& uvLoop, errors::Error& pendingError);
+    FetchClient(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+        safe::Borrowed<safe::UvLoop> uvLoop, errors::Error& pendingError);
 
     uint64_t fetchStateIDCounter = 0;
 
     bool closed = false;
 
-    JSContext& jsContext;
+    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
 
-    uv_loop_t& uvLoop;
+    safe::Borrowed<safe::UvLoop> uvLoop = {};
+
+    safe::Borrower borrowers = {};
 
     // jsExecutePendingJobs reports/consumes pending JS exceptions and executes queued
     // QuickJS jobs until none remain, handling job exceptions too. If a native JS
@@ -154,15 +164,13 @@ private:
     // JS must not resume after teardown begins. Captures must be native-only.
     std::function<void(JSContext&)> jsExecutePendingJobs = {};
 
-    std::unique_ptr<void_ptr::VoidPtr> curlVoidPtr = nullptr;
+    std::optional<safe::CurlMultiHandle> curlMultiHandle = {};
 
-    CURLM* ownedCurlMultiHandle = nullptr;
+    std::optional<safe::UvAsyncHandle> uvAsyncHandle = {};
 
-    owned::UvHandle<uv_async_t> uvAsyncHandle = {};
+    std::optional<safe::UvTimerHandle> uvTimerHandle = {};
 
-    owned::UvHandle<uv_timer_t> uvTimerHandle = {};
-
-    std::map<curl_socket_t, owned::UvHandle<uv_poll_t>> uvPollHandleMap = {};
+    std::map<curl_socket_t, safe::UvPollHandle> uvPollHandleMap = {};
 
     [[nodiscard]] bool driveCurlTransfers(curl_socket_t socket, int eventBitmask);
 
@@ -175,11 +183,9 @@ private:
 };
 
 struct FetchResponse {
-    FetchResponse(FetchClient& fetchClient, CURL* curlEasyHandle);
+    safe::Borrowed<FetchClient> fetchClient = {};
 
-    FetchClient& fetchClient;
-
-    CURL* curlEasyHandle = nullptr;
+    uint64_t fetchStateID = 0;
 
     static std::optional<std::reference_wrapper<FetchResponse>> fromThisValue(JSContext& jsContext,
         JSValueConst thisValue);

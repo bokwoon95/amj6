@@ -1,6 +1,6 @@
 #include "javascript.hpp"
 
-#include "owned/quickjs.hpp"
+#include "safe/quickjs.hpp"
 
 #include <quickjs.h>
 
@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace amj::javascript {
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 namespace {
 
 JSValue jsonValueToJSValue(JSContext* jsContext, const JSONValue& jsonValue, int depth) {
@@ -50,7 +50,7 @@ JSValue jsonValueToJSValue(JSContext* jsContext, const JSONValue& jsonValue, int
         if (array->size() > std::numeric_limits<uint32_t>::max()) {
             return JS_ThrowRangeError(jsContext, "JSON array exceeds the JS array length limit");
         }
-        owned::JSValue result(jsContext, JS_NewArray(jsContext));
+        safe::QuickJSValue result(safe::QuickJSContext::borrow(jsContext), JS_NewArray(jsContext));
         if (JS_IsException(result.get())) {
             return JS_EXCEPTION;
         }
@@ -69,12 +69,13 @@ JSValue jsonValueToJSValue(JSContext* jsContext, const JSONValue& jsonValue, int
     const std::map<std::string, JSONValue>* object =
         std::get_if<std::map<std::string, JSONValue>>(&jsonValue.value);
     if (object != nullptr) {
-        owned::JSValue result(jsContext, JS_NewObjectProto(jsContext, JS_NULL));
+        safe::QuickJSValue result(safe::QuickJSContext::borrow(jsContext),
+            JS_NewObjectProto(jsContext, JS_NULL));
         if (JS_IsException(result.get())) {
             return JS_EXCEPTION;
         }
         for (const std::pair<const std::string, JSONValue>& field : *object) {
-            owned::JSValue element(jsContext,
+            safe::QuickJSValue element(safe::QuickJSContext::borrow(jsContext),
                 jsonValueToJSValue(jsContext, field.second, depth + 1));
             if (JS_IsException(element.get())) {
                 return JS_EXCEPTION;
@@ -97,44 +98,49 @@ JSValue jsonValueToJSValue(JSContext* jsContext, const JSONValue& jsonValue, int
 
 } // namespace
 
-owned::JSValue jsNewError(JSContext* jsContext, std::string name, std::string message) {
-    // Create error.
-    owned::JSValue error(jsContext, JS_NewError(jsContext));
+safe::QuickJSValue jsNewError(JSContext* jsContext, std::string name, std::string message) {
+    safe::QuickJSValue error(safe::QuickJSContext::borrow(jsContext), JS_NewError(jsContext));
     if (JS_IsException(error.get())) {
-        return owned::JSValue(jsContext, JS_GetException(jsContext));
+        return safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
+            JS_GetException(jsContext));
     }
-    // Set name property.
-    owned::JSValue nameString(jsContext, JS_NewStringLen(jsContext, name.data(), name.size()));
+    safe::QuickJSValue nameString(safe::QuickJSContext::borrow(jsContext),
+        JS_NewStringLen(jsContext, name.data(), name.size()));
     if (JS_IsException(nameString.get())) {
-        return owned::JSValue(jsContext, JS_GetException(jsContext));
+        return safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
+            JS_GetException(jsContext));
     }
     int status = JS_DefinePropertyValueStr(jsContext, error.get(), "name", nameString.release(),
         JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (status < 0) {
-        return owned::JSValue(jsContext, JS_GetException(jsContext));
+        return safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
+            JS_GetException(jsContext));
     }
-    // Set message property.
-    owned::JSValue messageString(jsContext,
+    safe::QuickJSValue messageString(safe::QuickJSContext::borrow(jsContext),
         JS_NewStringLen(jsContext, message.data(), message.size()));
     if (JS_IsException(messageString.get())) {
-        return owned::JSValue(jsContext, JS_GetException(jsContext));
+        return safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
+            JS_GetException(jsContext));
     }
     status = JS_DefinePropertyValueStr(jsContext, error.get(), "message", messageString.release(),
         JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (status < 0) {
-        return owned::JSValue(jsContext, JS_GetException(jsContext));
+        return safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
+            JS_GetException(jsContext));
     }
     return error;
 }
 
-JSValue JSONValue::toJSValue(JSContext* jsContext) const try {
-    return jsonValueToJSValue(jsContext, *this, 0);
-} catch (const std::bad_alloc&) {
-    return JS_ThrowOutOfMemory(jsContext);
-} catch (const std::exception& exception) {
-    return JS_ThrowInternalError(jsContext, "%s", exception.what());
-} catch (...) {
-    return JS_ThrowInternalError(jsContext, "Unexpected JSON conversion failure");
+JSValue JSONValue::toJSValue(JSContext* jsContext) const {
+    try {
+        return jsonValueToJSValue(jsContext, *this, 0);
+    } catch (const std::bad_alloc&) {
+        return JS_ThrowOutOfMemory(jsContext);
+    } catch (const std::exception& exception) {
+        return JS_ThrowInternalError(jsContext, "%s", exception.what());
+    } catch (...) {
+        return JS_ThrowInternalError(jsContext, "Unexpected JSON conversion failure");
+    }
 }
 
 std::optional<std::string> jsstring(JSContext* jsContext, JSValueConst value) {

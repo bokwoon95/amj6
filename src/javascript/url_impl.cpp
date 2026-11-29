@@ -1,7 +1,7 @@
 #include "url_impl.hpp"
 
 #include "javascript.hpp"
-#include "owned/quickjs.hpp"
+#include "safe/quickjs.hpp"
 
 #include <ada.h> // IWYU pragma: keep
 #include <ada/implementation.h>
@@ -22,7 +22,7 @@
 #include <vector>
 
 namespace amj::javascript {
-namespace owned = amj::owned;
+namespace safe = amj::safe;
 
 JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, JSValueConst* argv) {
     try {
@@ -299,7 +299,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         if (!JS_IsArray(entries)) {
             return JS_ThrowTypeError(jsContext, "queryStringify: arg0: entries not an array");
         }
-        const owned::JSValue entriesLength(jsContext,
+        const safe::QuickJSValue entriesLength(safe::QuickJSContext::borrow(jsContext),
             JS_GetPropertyStr(jsContext, entries, "length"));
         if (JS_IsException(entriesLength.get())) {
             return JS_EXCEPTION;
@@ -319,7 +319,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         std::size_t numBytes = 0;
         for (size_t index = 0; index < countSize; index++) {
             // Get entry array.
-            const owned::JSValue entryJSValue(jsContext,
+            const safe::QuickJSValue entryJSValue(safe::QuickJSContext::borrow(jsContext),
                 JS_GetPropertyUint32(jsContext, entries, static_cast<uint32_t>(index)));
             if (JS_IsException(entryJSValue.get())) {
                 return JS_EXCEPTION;
@@ -328,7 +328,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                 return JS_ThrowTypeError(jsContext,
                     "queryStringify: arg0: entries[%zu] not an array", index);
             }
-            const owned::JSValue entryLength(jsContext,
+            const safe::QuickJSValue entryLength(safe::QuickJSContext::borrow(jsContext),
                 JS_GetPropertyStr(jsContext, entryJSValue.get(), "length"));
             if (JS_IsException(entryLength.get())) {
                 return JS_EXCEPTION;
@@ -344,7 +344,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get name string.
-            const owned::JSValue nameJSValue(jsContext,
+            const safe::QuickJSValue nameJSValue(safe::QuickJSContext::borrow(jsContext),
                 JS_GetPropertyUint32(jsContext, entryJSValue.get(), 0));
             if (JS_IsException(nameJSValue.get())) {
                 return JS_EXCEPTION;
@@ -363,7 +363,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get value string.
-            const owned::JSValue valueJSValue(jsContext,
+            const safe::QuickJSValue valueJSValue(safe::QuickJSContext::borrow(jsContext),
                 JS_GetPropertyUint32(jsContext, entryJSValue.get(), 1));
             if (JS_IsException(valueJSValue.get())) {
                 return JS_EXCEPTION;

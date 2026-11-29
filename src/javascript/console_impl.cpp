@@ -1,20 +1,42 @@
 #include "console_impl.hpp"
 
 #include "javascript.hpp"
-#include "owned/quickjs.hpp"
-#include "void_ptr/void_ptr.hpp"
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
 
 #include <quickjs.h>
 
+#include <array>
 #include <exception>
 #include <functional>
+#include <iostream>
+#include <memory>
 #include <new>
 #include <optional>
+#include <source_location>
 #include <string>
+#include <system_error>
+#include <tuple>
 
 namespace amj::javascript {
-namespace owned = amj::owned;
-namespace void_ptr = amj::void_ptr;
+namespace safe = amj::safe;
+
+ConsoleSink::~ConsoleSink() {
+    if (!borrowers.empty()) {
+        safe::print(std::cerr,
+            std::to_array<safe::PrintArg>({"ConsoleSink destroyed with outstanding borrowers\n"}));
+        safe::printStackTrace(std::cerr, 1, 30);
+        std::terminate();
+    }
+}
+
+ConsoleSink* ConsoleSink::get() const noexcept {
+    return const_cast<ConsoleSink*>(this);
+}
+
+safe::Borrowed<ConsoleSink> ConsoleSink::borrow() noexcept {
+    return safe::Borrowed<ConsoleSink>(std::source_location::current(), borrowers, this);
+}
 
 JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv, int /* magic */, JSValueConst* functionData) {
@@ -54,10 +76,10 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         if (consoleDataPointer == nullptr) {
             return JS_EXCEPTION;
         }
-        const std::function<void(ConsoleData)>* consoleSink =
-            static_cast<const void_ptr::VoidPtr*>(consoleDataPointer)
-                ->cast<std::function<void(ConsoleData)>*>();
-        (*consoleSink)(consoleData);
+        const ConsoleSink* consoleSink = static_cast<const safe::Any*>(consoleDataPointer)
+                                             ->cast<safe::Borrowed<ConsoleSink>>()
+                                             .get();
+        consoleSink->callback(consoleData);
         return JS_UNDEFINED;
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
@@ -68,10 +90,9 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int arg
     }
 }
 
-JSModuleDef* createConsoleImplModule(JSContext* jsContext,
-    std::function<void(ConsoleData)>& consoleSink) {
+JSModuleDef* createConsoleImplModule(JSContext* jsContext, ConsoleSink& consoleSink) {
     try {
-        if (!consoleSink) {
+        if (!consoleSink.callback) {
             JS_ThrowTypeError(jsContext, "createConsoleImplModule requires a consoleSink callback");
             return nullptr;
         }
@@ -85,8 +106,7 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
             .class_name = "ConsoleSink",
             .finalizer =
                 [](JSRuntime* /* jsRuntime */, JSValue value) noexcept {
-                    delete static_cast<void_ptr::VoidPtr*>(JS_GetOpaque(value,
-                        JS_GetClassID(value)));
+                    delete static_cast<safe::Any*>(JS_GetOpaque(value, JS_GetClassID(value)));
                 },
             .gc_mark = nullptr,
             .call = nullptr,
@@ -97,28 +117,33 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        owned::JSValue modulePrivateValue(jsContext,
+        safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
             JS_NewObjectProtoClass(jsContext, JS_NULL, consoleClassID));
         if (JS_IsException(modulePrivateValue.get())) {
             return nullptr;
         }
-        void_ptr::VoidPtr* voidPtr = new void_ptr::VoidPtr(&consoleSink);
-        status = JS_SetOpaque(modulePrivateValue.get(), voidPtr);
+        std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
+        const std::error_code errorCode = userData->assign(consoleSink.borrow());
+        if (errorCode) {
+            JS_ThrowOutOfMemory(jsContext);
+            return nullptr;
+        }
+        status = JS_SetOpaque(modulePrivateValue.get(), userData.get());
         if (status < 0) {
-            delete voidPtr;
             JS_ThrowInternalError(jsContext, "Could not attach console sink");
             return nullptr;
         }
 
+        std::ignore = userData.release();
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:console_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
-                const owned::JSValue modulePrivateValue(jsContext,
+                const safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
                     JS_GetModulePrivateValue(jsContext, jsModuleDef));
                 if (JS_IsException(modulePrivateValue.get())) {
                     return -1;
                 }
                 JSValueConst functionData = modulePrivateValue.get();
-                owned::JSValue function(jsContext,
+                safe::QuickJSValue function(safe::QuickJSContext::borrow(jsContext),
                     JS_NewCFunctionData(jsContext, consoleWrite, 2, 0, 1, &functionData));
                 if (JS_IsException(function.get())) {
                     return -1;

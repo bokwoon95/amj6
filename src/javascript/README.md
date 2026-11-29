@@ -52,7 +52,8 @@ path mappings and `global.d.ts` do not implement either operation. There is not
 currently an application-level JS invocation host/loader in this library.
 
 Keep the backend independent of Qt. The intended host has one backend thread
-owning `JSRuntime*`, its `JSContext*` objects, and an initialized `uv_loop_t`.
+owning `safe::QuickJSRuntime`, its `safe::QuickJSContext` objects, and a
+`safe::UvLoop`. Pass context/loop borrows into native service creation.
 The GUI thread communicates through owned native messages and a queue awakened
 with `uv_async_send()`. Never pass JS values or GUI objects across that boundary.
 Drain queued messages on wakeup: libuv notifications can coalesce. Keep the
@@ -106,8 +107,17 @@ QuickJS has no general module-cleanup operation. The host calls native cleanup
 methods itself. Registering a borrowed dependency does not extend its
 lifetime; keep the native object alive through JS finalization.
 
-Console, timeout, crypto, and fetch use borrowed bindings. The console sink has
-no asynchronous work to close; keep it alive until JS teardown finishes.
+Console, timeout, crypto, and fetch use tracked borrowed bindings stored in
+JS-owned `safe::Any` carriers. Services implement their own borrower lists and
+must have stable addresses. `ConsoleSink` owns the native callback and has no
+asynchronous work to close; keep it alive until JS teardown finishes.
+
+All contexts used by these modules must come from `safe::QuickJSContext`.
+QuickJS runtime/context opaque slots are reserved by the wrappers. Native
+callbacks use static `QuickJSContext::borrow(jsContext)` to construct tracked
+`QuickJSValue` objects. `getUserData(nativePointer)` provides separate application
+storage; do not overwrite the native opaque slot. JS-owned service carriers must
+not contain context borrows: their finalization may require closing that context.
 
 ## Cleanup contract
 
@@ -124,8 +134,10 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    jobs; already-running hashing may continue without accessing JS.
    `FetchClient::close()` cancels curl transfers, releases retained JS values,
    and starts closing its libuv socket watchers, curl deadline timer, and delivery
-   `uv_async_t` handle. Inspect its returned error without overwriting an existing
-   `pendingError`. Cleanup must be idempotent and must not execute JS or disturb
+   `uv_async_t` handle. Successful shutdown also releases service-level context
+   and loop borrows. Inspect returned errors without overwriting an existing
+   `pendingError`; failed curl detachment retains registrations and targets for
+   cleanup retry. Cleanup must be idempotent and must not execute JS or disturb
    pending JS exceptions.
 3. **Finish native asynchronous cleanup.** Keep driving the `uv_loop_t` with
    `uv_run(..., UV_RUN_ONCE)` even when `pendingError` is set, so `uv_close()`
@@ -133,19 +145,23 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    native-only completion cleanup. Close the host's `uv_async_t` command receiver
    and other persistent handles too; otherwise the loop remains alive and draining
    cannot finish. Storage must remain valid until the last callback using it
-   finishes. Do not execute application JS during this drain.
+   finishes. Libuv registration payloads retain service borrows until their close
+   callbacks run. Detached digest requests retain loop borrows until native-only
+   completion cleanup. Do not execute application JS during this drain.
 4. **Destroy QuickJS.** Release remaining host-owned JS values, call
-   `JS_FreeContext()` for every `JSContext*`, then `JS_FreeRuntime()` for the
-   `JSRuntime*`. Native objects borrowed by JS carriers must still exist because
+   `QuickJSContext::close()` for every context, then `QuickJSRuntime::close()`.
+   No external context/runtime borrowers may remain. Native objects borrowed by
+   JS carriers must still exist because
    JS finalizers can run during this step.
 5. **Destroy the native C++ objects.** For example, reset the host's
    `unique_ptr<Timeout>`, `unique_ptr<Crypto>`, and
    `unique_ptr<FetchClient>`. They have already been cleaned up: their destructors
    must not access the freed `JSContext*` or `JSRuntime*`, including through repeated
    cleanup calls (`close()` for fetch, `shutdown()` for timeout and crypto).
-6. **Close the libuv loop.** Call `uv_loop_close()` on the `uv_loop_t*` and check
-   the result. `UV_EBUSY` means cleanup is incomplete; do not free the loop's
-   storage. Free dynamically allocated loop storage only after closure succeeds.
+6. **Close the libuv loop.** Call `UvLoop::close()` and check the result.
+   Outstanding loop borrows are a fatal contract violation; `UV_EBUSY` means
+   native cleanup is incomplete. Do not destroy loop storage before closure
+   succeeds.
 
 Ordinary cancellation and host teardown are different. During ordinary operation,
 canceling a fetch must settle pending header/read Promises. During host teardown,
@@ -157,19 +173,19 @@ not need to settle.
 Keep three responsibilities separate: `FetchRequest` is copied input,
 `FetchResponse` is the lightweight JS-owned handle, and `FetchState` is native
 operation storage owned by `FetchClient`. The response borrows the client and
-identifies its state by easy handle. The state has no client back-pointer.
-Do not merge the state into the response and recreate mutually referential
-client/response types.
+identifies its state by monotonically allocated `fetchStateID`. The state has no
+client back-pointer. Do not merge the state into the response and recreate
+mutually referential client/response types.
 
-Closing a response invalidates its own easy-handle key before destroying its
-client-owned state. This prevents stale JS objects from addressing a new request
-if curl reuses an address. Network completion alone does not erase the state:
+Closing a response clears its own ID before destroying its client-owned state.
+IDs are never reused; exhaustion rejects new requests instead of wrapping. Network completion alone does not erase the state:
 unread buffered bytes must remain available. Callers must consume or cancel
 bodies, preferably in `finally`; merely releasing a reader lock is not cancellation.
 JS finalization is fallback cleanup, not the host's explicit cleanup mechanism. Finalizers
 mark state for deferred cleanup: delivery allocations can trigger GC, so a finalizer
 must not synchronously erase state being used by delivery or execute JS to settle
-Promises. After client close(), finalizers must not look up stale easy-handle keys.
+Promises. After client close(), finalizers find an empty state map and must not schedule
+further delivery.
 
 The client shares connections across operations, not numeric request IDs with JS.
 It is currently bound to one `JSContext*` and initialized `uv_loop_t`, not a
@@ -196,57 +212,39 @@ is imposed. An invocation host must run libuv to drive fetch, timers, and digest
 
 ## Curl cleanup contract
 
-Fetch uses raw curl handles: `FetchState::ownedCurlEasyHandle` owns an easy
-handle, `FetchState::curlMultiHandle` borrows its multi handle while registered,
-and `FetchClient::ownedCurlMultiHandle` owns the multi handle. Keep curl calls
-visible rather than hiding registration behind additional ownership wrappers.
+`FetchState::curlEasyHandle` owns a `safe::CurlEasyHandle` and
+`FetchClient::curlMultiHandle` owns a `safe::CurlMultiHandle`. Easy wrappers track
+multi association. Direct curl calls still configure options, drive transfers,
+and read results; do not manually add/remove/clean up wrapped handles.
+
+An easy registration owns `Any` containing `Borrowed<FetchState>`, shared by
+header/body callback data and `CURLOPT_PRIVATE`. Completion uses
+`CURLINFO_PRIVATE` with its historical `char**` output convention to recover the
+state and its ID. Multi registration userdata borrows the client. Libuv payloads
+borrow the client and, for polls, retain the socket value too.
 
 `FetchState::close()` and `FetchClient::close()` are idempotent, nonthrowing,
-and return `errors::Error`. A normal return means synchronous cleanup completed,
-including when an operational error is returned. It does not mean libuv close
-callbacks have finished; the host must still drain the loop. Programmer/API
-contract errors and libcurl internal failures terminate.
+and return `errors::Error`. Failed detachment preserves registration ownership
+and target storage for retry. Do not erase a state until native cleanup succeeds.
+A client cleanup failure records a pending error and leaves its dependencies
+intact; application JS must not resume. Destruction with unresolved native
+registrations or borrowers terminates rather than permitting dangling callbacks.
 
-Call state `close()` explicitly before map erasure or extracted-node destruction
-and preserve the first `pendingError`. Response close and deferred abandoned-state
-cleanup move retained Promise functions into locals before closing the state,
-then reject them with AbortError if no native error is pending. This makes all
-subsequent early returns and exceptions safe without relying on destructor cleanup.
-Destructors call `close()` as fallback and discard its returned error.
-The client constructor also closes partially initialized resources before rethrowing.
+Response close and deferred abandoned-state cleanup move Promise functions into
+locals before closing the state, then reject them with AbortError if no native
+error is pending. Client teardown instead releases promises without invoking JS.
+Close every easy registration before multi cleanup, and keep watchers/timer and
+callback targets alive until multi cleanup returns. Prefer an original callback
+`pendingError` over curl's generic callback-failure code. Drain deferred libuv
+closures before service destruction, including after failed client creation.
 
-The client closes every state, clears its map, then calls `curl_multi_cleanup()`.
-Keep callback data, socket watchers, timer, and their dependencies alive until
-multi cleanup returns: it can synchronously invoke socket callbacks. Prefer a
-callback's original `pendingError` over curl's generic callback-failure code.
-Client `closed` guards repeated/reentrant closure; it does not describe a partial
-cleanup or retry protocol. Do not resume application JS after client close().
+Client creation prepares callback payloads but installs service borrows only
+after all fallible setup succeeds. Failed construction can therefore defer
+native closure without leaving a borrow of the destroyed client.
 
-### Verified libcurl behavior
-
-The cleanup classification was checked against libcurl **8.22.0**:
-
-- https://curl.se/libcurl/c/curl_multi_remove_handle.html
-- https://curl.se/libcurl/c/curl_multi_cleanup.html
-- https://curl.se/libcurl/c/curl_easy_cleanup.html
-- https://github.com/curl/curl/blob/curl-8_22_0/lib/api.c
-- https://github.com/curl/curl/blob/curl-8_22_0/lib/multi.c
-- https://github.com/curl/curl/blob/curl-8_22_0/lib/multi_ev.c
-
-Removal's timer-update and wakeup-assessment paths run after detachment. Their
-`CURLM_ABORTED_BY_CALLBACK` and `CURLM_OUT_OF_MEMORY` results are reported while
-easy cleanup proceeds. Other removal failures are fatal under the chosen policy.
-Multi cleanup's non-OK results are programmer/internal failures and terminate;
-callbacks can still record operational errors even when its result is `CURLM_OK`.
-Add-handle failures in the inspected implementation occur before registration or
-undo the association before returning; send failure paths close the unregistered state.
-These are implementation-specific facts, not blanket cross-version guarantees;
-recheck the classification when changing supported libcurl versions.
-
-The separate paused-transfer resume-failure path still removes the easy handle
-without destroying its state, because response error delivery still needs the
-retained Promises. Its registration bookkeeping on removal errors remains a
-review item; do not replace that operation with full state `close()`.
+On paused-transfer resume failure, close only the easy registration, not the
+whole state: retained promises, buffered bytes, and the operation error still
+belong to the response. ID-based identity permits this separation.
 
 ## Declaration files and checking
 
