@@ -53,8 +53,8 @@ const std::error_category& curlMErrorCategory() noexcept {
 
 std::expected<CurlMultiHandle, std::error_code> CurlMultiHandle::create() noexcept {
     CurlMultiHandle curlMultiHandle;
-    curlMultiHandle.ownedCurlM = curl_multi_init();
-    if (curlMultiHandle.ownedCurlM == nullptr) {
+    curlMultiHandle.ownedCurlMultiHandle = curl_multi_init();
+    if (curlMultiHandle.ownedCurlMultiHandle == nullptr) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
     return curlMultiHandle;
@@ -80,41 +80,41 @@ std::error_code CurlMultiHandle::close(std::source_location sourceLocation) noex
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    if (ownedCurlM == nullptr) {
+    if (ownedCurlMultiHandle == nullptr) {
         return {};
     }
-    const CURLMcode code = curl_multi_cleanup(ownedCurlM);
+    const CURLMcode code = curl_multi_cleanup(ownedCurlMultiHandle);
     if (code != CURLM_OK) {
         return std::error_code(static_cast<int>(code), curlMErrorCategory());
     }
-    ownedCurlM = nullptr;
+    ownedCurlMultiHandle = nullptr;
     return {};
 }
 
 CURLM* CurlMultiHandle::get(std::source_location sourceLocation) const noexcept {
-    if (ownedCurlM == nullptr) {
+    if (ownedCurlMultiHandle == nullptr) {
         print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                              ": CurlMultiHandle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return ownedCurlM;
+    return ownedCurlMultiHandle;
 }
 
 Borrowed<CurlMultiHandle> CurlMultiHandle::borrow(std::source_location sourceLocation) noexcept {
-    if (ownedCurlM == nullptr) {
+    if (ownedCurlMultiHandle == nullptr) {
         print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                              ": CurlMultiHandle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return Borrowed<CurlMultiHandle>(sourceLocation, borrowers, ownedCurlM);
+    return Borrowed<CurlMultiHandle>(sourceLocation, borrowers, ownedCurlMultiHandle);
 }
 
 std::expected<CurlEasyHandle, std::error_code> CurlEasyHandle::create() noexcept {
     CurlEasyHandle curlEasyHandle;
-    curlEasyHandle.ownedCurl = curl_easy_init();
-    if (curlEasyHandle.ownedCurl == nullptr) {
+    curlEasyHandle.ownedCurlEasyHandle = curl_easy_init();
+    if (curlEasyHandle.ownedCurlEasyHandle == nullptr) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
     return curlEasyHandle;
@@ -123,11 +123,12 @@ std::expected<CurlEasyHandle, std::error_code> CurlEasyHandle::create() noexcept
 std::expected<CurlEasyHandle, std::error_code>
 CurlEasyHandle::createFromMulti(Borrowed<CurlMultiHandle> curlMultiHandle) noexcept {
     CurlEasyHandle curlEasyHandle;
-    curlEasyHandle.ownedCurl = curl_easy_init();
-    if (curlEasyHandle.ownedCurl == nullptr) {
+    curlEasyHandle.ownedCurlEasyHandle = curl_easy_init();
+    if (curlEasyHandle.ownedCurlEasyHandle == nullptr) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
-    const CURLMcode code = curl_multi_add_handle(curlMultiHandle.get(), curlEasyHandle.ownedCurl);
+    const CURLMcode code =
+        curl_multi_add_handle(curlMultiHandle.get(), curlEasyHandle.ownedCurlEasyHandle);
     if (code != CURLM_OK) {
         return std::unexpected(std::error_code(static_cast<int>(code), curlMErrorCategory()));
     }
@@ -155,40 +156,40 @@ std::error_code CurlEasyHandle::close(std::source_location sourceLocation) noexc
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    if (ownedCurl == nullptr) {
+    if (ownedCurlEasyHandle == nullptr) {
         return {};
     }
     if (curlMultiHandle) {
         const CURLMcode curlMCode =
-            curl_multi_remove_handle(curlMultiHandle.get(sourceLocation), ownedCurl);
+            curl_multi_remove_handle(curlMultiHandle.get(sourceLocation), ownedCurlEasyHandle);
         if (curlMCode != CURLM_OK) {
             return std::error_code(static_cast<int>(curlMCode), curlMErrorCategory());
         }
     }
-    CURL* curl = std::exchange(ownedCurl, nullptr);
+    CURL* curl = std::exchange(ownedCurlEasyHandle, nullptr);
     curl_easy_cleanup(curl);
     curlMultiHandle.reset();
     return {};
 }
 
 CURL* CurlEasyHandle::get(std::source_location sourceLocation) const noexcept {
-    if (ownedCurl == nullptr) {
+    if (ownedCurlEasyHandle == nullptr) {
         print(std::cerr,
             std::to_array<PrintArg>({sourceLocation, ": CurlEasyHandle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return ownedCurl;
+    return ownedCurlEasyHandle;
 }
 
 Borrowed<CurlEasyHandle> CurlEasyHandle::borrow(std::source_location sourceLocation) noexcept {
-    if (ownedCurl == nullptr) {
+    if (ownedCurlEasyHandle == nullptr) {
         print(std::cerr,
             std::to_array<PrintArg>({sourceLocation, ": CurlEasyHandle is empty or moved-from\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    return Borrowed<CurlEasyHandle>(sourceLocation, borrowers, ownedCurl);
+    return Borrowed<CurlEasyHandle>(sourceLocation, borrowers, ownedCurlEasyHandle);
 }
 
 } // namespace amj::safe

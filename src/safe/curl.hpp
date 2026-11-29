@@ -27,7 +27,7 @@ public:
     CurlMultiHandle(const CurlMultiHandle&) = delete;
     CurlMultiHandle& operator=(const CurlMultiHandle&) = delete;
     CurlMultiHandle(CurlMultiHandle&& other) noexcept
-        : ownedCurlM(std::exchange(other.ownedCurlM, nullptr)),
+        : ownedCurlMultiHandle(std::exchange(other.ownedCurlMultiHandle, nullptr)),
           borrowers(std::move(other.borrowers)) {}
     CurlMultiHandle& operator=(CurlMultiHandle&&) = delete;
 
@@ -44,7 +44,7 @@ public:
 private:
     CurlMultiHandle() noexcept = default;
 
-    CURLM* ownedCurlM = nullptr;
+    CURLM* ownedCurlMultiHandle = nullptr;
     Borrower borrowers = {};
 };
 
@@ -60,7 +60,7 @@ public:
     CurlEasyHandle& operator=(const CurlEasyHandle&) = delete;
     CurlEasyHandle(CurlEasyHandle&& other) noexcept
         : curlMultiHandle(std::move(other.curlMultiHandle)),
-          ownedCurl(std::exchange(other.ownedCurl, nullptr)),
+          ownedCurlEasyHandle(std::exchange(other.ownedCurlEasyHandle, nullptr)),
           borrowers(std::move(other.borrowers)) {}
     CurlEasyHandle& operator=(CurlEasyHandle&&) = delete;
 
@@ -77,7 +77,7 @@ private:
     CurlEasyHandle() noexcept = default;
 
     Borrowed<CurlMultiHandle> curlMultiHandle = {};
-    CURL* ownedCurl = nullptr;
+    CURL* ownedCurlEasyHandle = nullptr;
     Borrower borrowers = {};
 };
 
