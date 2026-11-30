@@ -29,7 +29,7 @@ struct QuickJSRuntime {
     QuickJSRuntime& operator=(QuickJSRuntime&&) = delete;
 
     [[nodiscard]] static std::expected<Owned<QuickJSRuntime>, std::error_code> create() noexcept;
-    static void close(QuickJSRuntime* quickJSRuntime) noexcept;
+    static void destroy(QuickJSRuntime* quickJSRuntime) noexcept;
 
     JSRuntime* nativeHandle = nullptr; // Owned; released by JS_FreeRuntime.
     bool closing = false;
@@ -46,7 +46,7 @@ struct QuickJSContext {
 
     [[nodiscard]] static std::expected<Owned<QuickJSContext>, std::error_code>
     create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
-    static void close(QuickJSContext* quickJSContext) noexcept;
+    static void destroy(QuickJSContext* quickJSContext) noexcept;
 
     // Locks the native context's stored Weak, terminating on invalid/expired
     // metadata. Prefer passing existing context borrows internally.

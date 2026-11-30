@@ -113,7 +113,8 @@ class FetchClient {
 public:
     static std::expected<safe::Owned<FetchClient>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
-        errors::Error& pendingError, std::function<void(JSContext&)> jsExecutePendingJobs);
+        safe::Borrowed<errors::Error> pendingError,
+        std::function<void(JSContext&)> jsExecutePendingJobs);
 
     ~FetchClient();
     FetchClient(const FetchClient&) = delete;
@@ -123,7 +124,7 @@ public:
 
     const std::thread::id ownerThreadID = this_thread::get_id();
 
-    errors::Error& pendingError;
+    safe::Borrowed<errors::Error> pendingError = {};
 
     std::map<uint64_t, safe::Owned<FetchState>> fetchStateMap = {};
 
@@ -135,7 +136,7 @@ public:
 
 private:
     FetchClient(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-        safe::Borrowed<safe::UvLoop> uvLoop, errors::Error& pendingError);
+        safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<errors::Error> pendingError);
 
     uint64_t fetchStateIDCounter = 0;
 

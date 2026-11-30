@@ -99,14 +99,14 @@ void UvLoop::shutdown() noexcept {
     }
 }
 
-void UvLoop::close(UvLoop* uvLoop) noexcept {
+void UvLoop::destroy(UvLoop* uvLoop) noexcept {
     uvLoop->shutdown();
     if (uvLoop->initialized) {
         const int status = uv_loop_close(&uvLoop->nativeHandle);
         if (status != 0) {
             print(std::cerr,
                 std::to_array<PrintArg>({std::source_location::current(),
-                    ": UvLoop.close: ", std::error_code(status, uvErrorCategory()), "\n"}));
+                    ": UvLoop.destroy: ", std::error_code(status, uvErrorCategory()), "\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
@@ -146,7 +146,7 @@ int UvTimerHandle::initialize() noexcept {
     return status;
 }
 
-void UvTimerHandle::close(UvTimerHandle* uvTimerHandle) noexcept {
+void UvTimerHandle::destroy(UvTimerHandle* uvTimerHandle) noexcept {
     if (!uvTimerHandle->initialized) {
         delete uvTimerHandle;
         return;
@@ -190,7 +190,7 @@ int UvPollHandle::initialize(uv_os_sock_t socket) noexcept {
     return status;
 }
 
-void UvPollHandle::close(UvPollHandle* uvPollHandle) noexcept {
+void UvPollHandle::destroy(UvPollHandle* uvPollHandle) noexcept {
     if (!uvPollHandle->initialized) {
         delete uvPollHandle;
         return;
@@ -233,7 +233,7 @@ int UvAsyncHandle::initialize(uv_async_cb uvAsyncCallback) noexcept {
     return status;
 }
 
-void UvAsyncHandle::close(UvAsyncHandle* uvAsyncHandle) noexcept {
+void UvAsyncHandle::destroy(UvAsyncHandle* uvAsyncHandle) noexcept {
     if (!uvAsyncHandle->initialized) {
         delete uvAsyncHandle;
         return;

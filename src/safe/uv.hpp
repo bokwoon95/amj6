@@ -21,7 +21,7 @@ struct UvLoop {
     UvLoop& operator=(UvLoop&&) = delete;
 
     [[nodiscard]] static std::expected<Owned<UvLoop>, std::error_code> create() noexcept;
-    static void close(UvLoop* uvLoop) noexcept;
+    static void destroy(UvLoop* uvLoop) noexcept;
 
     // Called automatically by Owned before borrower validation. Only drain after
     // services have stopped: every handle must be closing and all queued work
@@ -46,7 +46,7 @@ private:
 };
 
 // Native data points to selfPtr, an Any containing a non-owning pointer to this
-// resource. Only recover it inside legitimate libuv callbacks. close() consumes
+// resource. Only recover it inside legitimate libuv callbacks. destroy() consumes
 // the allocation and deletes it in the native close callback. Application userData
 // is cleared synchronously after uv_close stops ordinary callbacks; the native
 // storage, selfPtr, and loop borrow remain until deletion. Active callbacks must
@@ -67,7 +67,7 @@ struct UvTimerHandle {
 
     [[nodiscard]] static std::expected<Owned<UvTimerHandle>, std::error_code>
     create(Borrowed<UvLoop> uvLoop, Any userData) noexcept;
-    static void close(UvTimerHandle* uvTimerHandle) noexcept;
+    static void destroy(UvTimerHandle* uvTimerHandle) noexcept;
 
     Borrowed<UvLoop> uvLoop = {};
     uv_timer_t nativeHandle = {};
@@ -88,7 +88,7 @@ struct UvPollHandle {
 
     [[nodiscard]] static std::expected<Owned<UvPollHandle>, std::error_code>
     create(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket, Any userData) noexcept;
-    static void close(UvPollHandle* uvPollHandle) noexcept;
+    static void destroy(UvPollHandle* uvPollHandle) noexcept;
 
     Borrowed<UvLoop> uvLoop = {};
     uv_poll_t nativeHandle = {};
@@ -109,7 +109,7 @@ struct UvAsyncHandle {
 
     [[nodiscard]] static std::expected<Owned<UvAsyncHandle>, std::error_code>
     create(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback, Any userData) noexcept;
-    static void close(UvAsyncHandle* uvAsyncHandle) noexcept;
+    static void destroy(UvAsyncHandle* uvAsyncHandle) noexcept;
 
     Borrowed<UvLoop> uvLoop = {};
     uv_async_t nativeHandle = {};

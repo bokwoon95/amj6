@@ -35,10 +35,10 @@ std::expected<Owned<QuickJSRuntime>, std::error_code> QuickJSRuntime::create() n
     }
 }
 
-void QuickJSRuntime::close(QuickJSRuntime* quickJSRuntime) noexcept {
+void QuickJSRuntime::destroy(QuickJSRuntime* quickJSRuntime) noexcept {
     if (quickJSRuntime->closing) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                             ": reentrant QuickJSRuntime.close\n"}));
+                             ": reentrant QuickJSRuntime.destroy\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
@@ -70,10 +70,10 @@ QuickJSContext::create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept {
     }
 }
 
-void QuickJSContext::close(QuickJSContext* quickJSContext) noexcept {
+void QuickJSContext::destroy(QuickJSContext* quickJSContext) noexcept {
     if (quickJSContext->closing) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                             ": reentrant QuickJSContext.close\n"}));
+                             ": reentrant QuickJSContext.destroy\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }

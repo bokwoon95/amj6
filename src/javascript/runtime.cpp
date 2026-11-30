@@ -1,10 +1,17 @@
 #include "runtime.hpp"
 
+#include "errors/errors.hpp"
+
 #include <exception>
+#include <memory>
 #include <thread>
 
 namespace amj::javascript {
+namespace errors = amj::errors;
 namespace this_thread = std::this_thread;
+
+Runtime::Runtime()
+    : pendingError(std::make_unique<errors::Error>()), ownerThreadID(this_thread::get_id()) {}
 
 Runtime::~Runtime() noexcept {
     shutdown();

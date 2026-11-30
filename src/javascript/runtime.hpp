@@ -28,7 +28,7 @@ namespace this_thread = std::this_thread;
 // Do not move resources out or resume execution after shutdown.
 struct Runtime {
     // FetchClient borrows this error storage, which outlives all owned resources.
-    errors::Error pendingError = {};
+    safe::Owned<errors::Error> pendingError = {};
     safe::Owned<safe::UvLoop> uvLoop = {};
     safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
     safe::Owned<safe::QuickJSContext> quickJSContext = {};
@@ -37,7 +37,7 @@ struct Runtime {
     safe::Owned<Crypto> crypto = {};
     safe::Owned<FetchClient> fetchClient = {};
 
-    Runtime() noexcept : ownerThreadID(this_thread::get_id()) {}
+    Runtime();
     ~Runtime() noexcept;
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;

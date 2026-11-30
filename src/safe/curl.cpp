@@ -69,7 +69,7 @@ CurlMultiHandle::create(Any userData) noexcept {
     }
 }
 
-void CurlMultiHandle::close(CurlMultiHandle* curlMultiHandle) noexcept {
+void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
     if (curlMultiHandle->nativeHandle != nullptr) {
         const CURLMcode curlMCode = curl_multi_cleanup(curlMultiHandle->nativeHandle);
         if (curlMCode != CURLM_OK) {
@@ -136,7 +136,7 @@ std::error_code CurlEasyHandle::detach() noexcept {
     return {};
 }
 
-void CurlEasyHandle::close(CurlEasyHandle* curlEasyHandle) noexcept {
+void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
     const std::error_code errorCode = curlEasyHandle->detach();
     if (errorCode) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),

@@ -370,7 +370,7 @@ private:
     typename Owned<T>::State* state = nullptr;
 };
 
-// Owns a stable object and separate stable lifetime state. Resource::close(Resource*)
+// Owns a stable object and separate stable lifetime state. Resource::destroy(Resource*)
 // may consume the allocation synchronously or defer its destruction; it must not throw.
 // Types without that customization are deleted normally. An optional void shutdown()
 // noexcept hook first stops registrations and releases internal borrows without
@@ -415,10 +415,10 @@ public:
                 static_assert(std::is_void_v<decltype(this->resource->shutdown())>);
                 this->resource->shutdown();
             }
-            if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
-                static_assert(noexcept(T::close(this->resource.get())));
-                static_assert(std::is_void_v<decltype(T::close(this->resource.get()))>);
-                T::close(this->resource.release());
+            if constexpr (requires(T* resourcePointer) { T::destroy(resourcePointer); }) {
+                static_assert(noexcept(T::destroy(this->resource.get())));
+                static_assert(std::is_void_v<decltype(T::destroy(this->resource.get()))>);
+                T::destroy(this->resource.release());
             }
             throw;
         }
@@ -470,10 +470,10 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
-            static_assert(noexcept(T::close(resource.get())));
-            static_assert(std::is_void_v<decltype(T::close(resource.get()))>);
-            T::close(resource.release());
+        if constexpr (requires(T* resourcePointer) { T::destroy(resourcePointer); }) {
+            static_assert(noexcept(T::destroy(resource.get())));
+            static_assert(std::is_void_v<decltype(T::destroy(resource.get()))>);
+            T::destroy(resource.release());
         } else {
             static_assert(std::is_nothrow_destructible_v<T>);
             resource.reset();

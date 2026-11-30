@@ -14,7 +14,7 @@ const std::error_category& curlErrorCategory() noexcept;
 const std::error_category& curlMErrorCategory() noexcept;
 
 // Global libcurl initialization belongs to the caller. Operations are serialized.
-// Native pointers are owned by these resources and released by consuming close().
+// Native pointers are owned by these resources and released by consuming destroy().
 // Never directly clean up nativeHandle or replace callback-data bindings. userData
 // remains alive through native cleanup; callbacks recover its Any under curl's
 // callback contract. Native resources must be created/owned through these factories.
@@ -31,7 +31,7 @@ struct CurlMultiHandle {
 
     [[nodiscard]] static std::expected<Owned<CurlMultiHandle>, std::error_code>
     create(Any userData) noexcept;
-    static void close(CurlMultiHandle* curlMultiHandle) noexcept;
+    static void destroy(CurlMultiHandle* curlMultiHandle) noexcept;
 
     CURLM* nativeHandle = nullptr; // Owned; released by curl_multi_cleanup.
     Any userData = {};
@@ -46,10 +46,10 @@ struct CurlEasyHandle {
 
     [[nodiscard]] static std::expected<Owned<CurlEasyHandle>, std::error_code>
     create(Any userData) noexcept;
-    static void close(CurlEasyHandle* curlEasyHandle) noexcept;
+    static void destroy(CurlEasyHandle* curlEasyHandle) noexcept;
 
     // Explicit attachment operations can report recoverable operational failures.
-    // close() treats a failed detach as a fatal cleanup-contract violation.
+    // destroy() treats a failed detach as a fatal cleanup-contract violation.
     [[nodiscard]] std::error_code attach(Borrowed<CurlMultiHandle> curlMultiHandle) noexcept;
     [[nodiscard]] std::error_code detach() noexcept;
 
