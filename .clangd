@@ -8,6 +8,8 @@ Diagnostics:
   MissingIncludes: Strict
   Includes:
     AnalyzeAngledIncludes: true
+    IgnoreHeader:
+      - 'uv[\\/](win|unix)\.h'
   ClangTidy:
     # Shared checks are in .clang-tidy; retain clangd's latency filter.
     FastCheckFilter: Strict

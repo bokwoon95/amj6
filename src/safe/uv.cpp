@@ -3,11 +3,6 @@
 #include "safe.hpp"
 
 #include <uv.h>
-#if defined(_WIN32)
-#include <uv/win.h>
-#else
-#include <uv/unix.h>
-#endif
 
 #include <array>
 #include <exception>

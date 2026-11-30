@@ -14,7 +14,7 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
-#include <typeinfo>
+#include <typeinfo> // IWYU pragma: keep
 #include <utility>
 #include <variant>
 
@@ -233,8 +233,24 @@ private:
     Borrower* next = nullptr;
 };
 
+template <typename T> inline constexpr bool isResourceView = false;
+
+template <typename CharT, typename Traits>
+inline constexpr bool isResourceView<std::basic_string_view<CharT, Traits>> = true;
+
+template <typename T, std::size_t Extent>
+inline constexpr bool isResourceView<std::span<T, Extent>> = true;
+
 template <typename T> class Borrowed {
 public:
+    using Resource = decltype(std::declval<const T&>().get());
+    static_assert(std::is_scalar_v<Resource> || isResourceView<Resource>,
+        "Borrowed requires a scalar, string_view or span resource handle");
+    static_assert(!std::is_const_v<Resource> && !std::is_volatile_v<Resource>,
+        "Borrowed requires an unqualified resource handle");
+    static_assert(std::is_nothrow_default_constructible_v<Resource>,
+        "Borrowed requires a nothrow default-constructible resource handle");
+
     Borrowed() = default;
 
     Borrowed(std::source_location sourceLocation, Borrower& previous,
@@ -263,7 +279,7 @@ public:
         borrower.reset();
     }
 
-    [[nodiscard]] decltype(std::declval<const T&>().get())
+    [[nodiscard]] Resource
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         if (borrower.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
@@ -287,7 +303,7 @@ public:
 
 private:
     mutable Borrower borrower = {};
-    decltype(std::declval<const T&>().get()) resource = {};
+    Resource resource = {};
 };
 
 } // namespace amj::safe
