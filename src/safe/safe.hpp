@@ -8,7 +8,6 @@
 #include <iostream>
 #include <memory>
 #include <new>
-#include <optional>
 #include <source_location>
 #include <span>
 #include <string>
@@ -242,9 +241,9 @@ inline constexpr bool isResourceView<std::basic_string_view<CharT, Traits>> = tr
 template <typename T, std::size_t Extent>
 inline constexpr bool isResourceView<std::span<T, Extent>> = true;
 
-template <typename T> class Borrowed {
+template <typename Resource> class Borrowed {
 public:
-    using BorrowedResource = decltype(std::declval<const T&>().get());
+    using BorrowedResource = decltype(std::declval<const Resource&>().get());
     static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
         "Borrowed requires a scalar, string_view or span resource handle");
     static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
@@ -291,7 +290,7 @@ public:
         return borrowedResource;
     }
 
-    [[nodiscard]] Borrowed<T>
+    [[nodiscard]] Borrowed<Resource>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         if (borrower.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
@@ -299,7 +298,7 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<T>(sourceLocation, borrower, borrowedResource);
+        return Borrowed<Resource>(sourceLocation, borrower, borrowedResource);
     }
 
 private:
@@ -307,92 +306,94 @@ private:
     BorrowedResource borrowedResource = {};
 };
 
-template <typename T> class Owned {
+template <typename Resource> class Owned {
 public:
-    using BorrowedResource = decltype(std::declval<const T&>().get());
+    using BorrowedResource = decltype(std::declval<const Resource&>().get());
     static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
         "Owned requires a supported resource handle");
     static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
         "Owned requires an unqualified resource handle");
-    static_assert(std::is_nothrow_move_constructible_v<T>);
-    static_assert(std::is_nothrow_destructible_v<T>);
-    static_assert(noexcept(std::declval<const T&>().get()));
+    static_assert(std::is_nothrow_destructible_v<Resource>);
+    static_assert(noexcept(std::declval<const Resource&>().get()));
 
     Owned() noexcept = default;
 
-    explicit Owned(T value) noexcept : resource(std::in_place, std::move(value)) {}
+    explicit Owned(Resource resource)
+        : state(std::make_unique<State>(std::in_place, std::move(resource))) {}
+
+    template <typename... Args>
+    explicit Owned(std::in_place_t, Args&&... args)
+        : state(std::make_unique<State>(std::in_place, std::forward<Args>(args)...)) {}
 
     ~Owned() noexcept {
         reset();
     }
-
     Owned(const Owned&) = delete;
     Owned& operator=(const Owned&) = delete;
-
-    Owned(Owned&& other) noexcept
-        : resource(std::move(other.resource)), borrowers(std::move(other.borrowers)) {
-        other.resource.reset();
-    }
-
+    Owned(Owned&&) noexcept = default;
     Owned& operator=(Owned&& other) noexcept {
         if (this == &other) {
             return *this;
         }
-
         reset();
-
-        if (other.resource.has_value()) {
-            resource.emplace(std::move(*other.resource));
-            borrowers = std::move(other.borrowers);
-            other.resource.reset();
-        }
-
+        state = std::move(other.state);
         return *this;
     }
 
     explicit operator bool() const noexcept {
-        return resource.has_value();
+        return state != nullptr;
     }
 
     void reset(std::source_location sourceLocation = std::source_location::current()) noexcept {
-        if (!borrowers.empty()) {
+        if (state == nullptr) {
+            return;
+        }
+        if (!state->borrowers.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
-                                 ": cannot release owned resource with outstanding borrowers:\n"}));
-            for (const Borrower& borrower : borrowers) {
-                print(std::cerr, std::to_array<PrintArg>({"  Borrowed at ",
-                                     borrower.getSourceLocation(), "\n"}));
+                                 ": released owned resource with outstanding borrowers:\n"}));
+            for (const Borrower& borrower : state->borrowers) {
+                print(std::cerr,
+                    std::to_array<PrintArg>({"- ", borrower.getSourceLocation(), "\n"}));
             }
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        resource.reset();
+        state.reset();
     }
 
     [[nodiscard]] BorrowedResource
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (!resource.has_value()) {
+        if (state == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": owned handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return resource.value().get();
+        return std::as_const(state->resource).get();
     }
 
-    [[nodiscard]] Borrowed<T>
+    [[nodiscard]] Borrowed<Resource>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (!resource.has_value()) {
+        if (state == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": owned handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<T>(sourceLocation, borrowers, resource.value().get());
+        return Borrowed<Resource>(sourceLocation, state->borrowers,
+            std::as_const(state->resource).get());
     }
 
 private:
-    std::optional<T> resource;
-    mutable Borrower borrowers = {};
+    struct State {
+        template <typename... Args>
+        explicit State(std::in_place_t, Args&&... args) : resource(std::forward<Args>(args)...) {}
+
+        Resource resource = {};
+        mutable Borrower borrowers = {};
+    };
+
+    std::unique_ptr<State> state = nullptr;
 };
 
 } // namespace amj::safe
