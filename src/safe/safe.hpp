@@ -244,31 +244,31 @@ inline constexpr bool isResourceView<std::span<T, Extent>> = true;
 
 template <typename T> class Borrowed {
 public:
-    using Resource = decltype(std::declval<const T&>().get());
-    static_assert(std::is_scalar_v<Resource> || isResourceView<Resource>,
+    using BorrowedResource = decltype(std::declval<const T&>().get());
+    static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
         "Borrowed requires a scalar, string_view or span resource handle");
-    static_assert(!std::is_const_v<Resource> && !std::is_volatile_v<Resource>,
+    static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
         "Borrowed requires an unqualified resource handle");
-    static_assert(std::is_nothrow_default_constructible_v<Resource>,
+    static_assert(std::is_nothrow_default_constructible_v<BorrowedResource>,
         "Borrowed requires a nothrow default-constructible resource handle");
 
     Borrowed() = default;
 
     Borrowed(std::source_location sourceLocation, Borrower& previous,
-        decltype(std::declval<const T&>().get()) resource) noexcept
-        : borrower(sourceLocation, previous), resource(resource) {}
+        BorrowedResource borrowedResource) noexcept
+        : borrower(sourceLocation, previous), borrowedResource(borrowedResource) {}
 
     ~Borrowed() = default;
     Borrowed(const Borrowed&) = delete;
     Borrowed& operator=(const Borrowed&) = delete;
     Borrowed(Borrowed&& other) noexcept
-        : borrower(std::move(other.borrower)), resource(other.resource) {}
+        : borrower(std::move(other.borrower)), borrowedResource(other.borrowedResource) {}
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
         }
         borrower = std::move(other.borrower);
-        resource = other.resource;
+        borrowedResource = other.borrowedResource;
         return *this;
     }
 
@@ -280,7 +280,7 @@ public:
         borrower.reset();
     }
 
-    [[nodiscard]] Resource
+    [[nodiscard]] BorrowedResource
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         if (borrower.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
@@ -288,7 +288,7 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return resource;
+        return borrowedResource;
     }
 
     [[nodiscard]] Borrowed<T>
@@ -299,20 +299,20 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<T>(sourceLocation, borrower, resource);
+        return Borrowed<T>(sourceLocation, borrower, borrowedResource);
     }
 
 private:
     mutable Borrower borrower = {};
-    Resource resource = {};
+    BorrowedResource borrowedResource = {};
 };
 
 template <typename T> class Owned {
 public:
-    using Resource = decltype(std::declval<const T&>().get());
-    static_assert(std::is_scalar_v<Resource> || isResourceView<Resource>,
+    using BorrowedResource = decltype(std::declval<const T&>().get());
+    static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
         "Owned requires a supported resource handle");
-    static_assert(!std::is_const_v<Resource> && !std::is_volatile_v<Resource>,
+    static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
         "Owned requires an unqualified resource handle");
     static_assert(std::is_nothrow_move_constructible_v<T>);
     static_assert(std::is_nothrow_destructible_v<T>);
@@ -354,65 +354,43 @@ public:
         return resource.has_value();
     }
 
-    [[nodiscard]] Resource
-    get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        requireResource(sourceLocation);
-        return resource->get();
-    }
-
-    [[nodiscard]] Borrowed<T>
-    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        requireResource(sourceLocation);
-
-        return Borrowed<T>(sourceLocation, borrowers, resource->get());
-    }
-
     void reset(std::source_location sourceLocation = std::source_location::current()) noexcept {
-        requireNoBorrowers(sourceLocation);
-        resource.reset();
-    }
-
-    [[nodiscard]] bool hasBorrowers() const noexcept {
-        return !borrowers.empty();
-    }
-
-    [[nodiscard]] std::size_t borrowerCount() const noexcept {
-        std::size_t count = 0;
-
-        for ([[maybe_unused]] const Borrower& borrower : borrowers) {
-            ++count;
-        }
-
-        return count;
-    }
-
-private:
-    void requireResource(std::source_location sourceLocation) const noexcept {
-        if (!resource.has_value()) {
-            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
-                                 ": owned handle is empty or moved-from\n"}));
-
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-    }
-
-    void requireNoBorrowers(std::source_location sourceLocation) const noexcept {
         if (!borrowers.empty()) {
-            print(std::cerr,
-                std::to_array<PrintArg>({sourceLocation, ": cannot release owned resource with ",
-                    borrowerCount(), " outstanding borrower(s)\n"}));
-
+            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
+                                 ": cannot release owned resource with outstanding borrowers:\n"}));
             for (const Borrower& borrower : borrowers) {
                 print(std::cerr, std::to_array<PrintArg>({"  Borrowed at ",
                                      borrower.getSourceLocation(), "\n"}));
             }
-
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
+        resource.reset();
     }
 
+    [[nodiscard]] BorrowedResource
+    get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
+        if (!resource.has_value()) {
+            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
+                                 ": owned handle is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return resource.value().get();
+    }
+
+    [[nodiscard]] Borrowed<T>
+    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
+        if (!resource.has_value()) {
+            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
+                                 ": owned handle is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return Borrowed<T>(sourceLocation, borrowers, resource.value().get());
+    }
+
+private:
     std::optional<T> resource;
     mutable Borrower borrowers = {};
 };
