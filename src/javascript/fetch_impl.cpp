@@ -569,21 +569,20 @@ std::expected<safe::Owned<FetchClient>, errors::Error> FetchClient::create(
             errors::message("FetchClient requires context, loop, and completion hook")
         );
     }
-    safe::Owned<FetchClient> ownedFetchClient(std::unique_ptr<FetchClient>(
+    safe::Owned<FetchClient> fetchClient(std::unique_ptr<FetchClient>(
         new FetchClient(std::move(quickJSContext), std::move(uvLoop), pendingError)
     ));
-    FetchClient* fetchClient = ownedFetchClient.get();
     // Install service borrows only after every fallible setup step succeeds.
     // Rollback can then defer native closure without retaining a dying service.
     safe::Any asyncData;
     safe::Any timerData;
     safe::Any multiData;
-    std::error_code errorCode = asyncData.assign(ownedFetchClient.borrow());
+    std::error_code errorCode = asyncData.assign(fetchClient.borrow());
     if (!errorCode) {
-        errorCode = timerData.assign(ownedFetchClient.borrow());
+        errorCode = timerData.assign(fetchClient.borrow());
     }
     if (!errorCode) {
-        errorCode = multiData.assign(ownedFetchClient.borrow());
+        errorCode = multiData.assign(fetchClient.borrow());
     }
     if (errorCode) {
         return std::unexpected(errors::Error{.errorCode = errorCode});
@@ -629,7 +628,7 @@ std::expected<safe::Owned<FetchClient>, errors::Error> FetchClient::create(
     fetchClient->uvAsyncHandle->userData = std::move(asyncData);
     fetchClient->uvTimerHandle->userData = std::move(timerData);
     *static_cast<safe::Any*>(multiUserData) = std::move(multiData);
-    return ownedFetchClient;
+    return fetchClient;
 }
 
 FetchClient::~FetchClient() {
