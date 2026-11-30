@@ -128,6 +128,58 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
     }
 }
 
+// Owns both the unsubmitted work and its completion registration. Abandoning
+// setup (including by throwing) removes the registration before freeing work.
+class DigestSubmission {
+public:
+    DigestSubmission(safe::Borrowed<Crypto> crypto, std::unique_ptr<safe::Any> userData,
+        safe::QuickJSValue completion)
+        : crypto(std::move(crypto)), userData(std::move(userData)) {
+        if (this->userData == nullptr) {
+            std::terminate();
+        }
+        uv_work_t* uvWork = &this->userData->cast<DigestWork>().uvWork;
+        uvWork->data = this->userData.get();
+        // This is the final potentially throwing operation in construction.
+        // If insertion throws, member destructors free the still-unsubmitted work.
+        this->crypto->pendingDigests.insert_or_assign(uvWork, std::move(completion));
+        registered = true;
+    }
+
+    ~DigestSubmission() {
+        if (registered) {
+            // Erase the pointer-bearing registration while the work is still alive.
+            crypto->pendingDigests.erase(&userData->cast<DigestWork>().uvWork);
+        }
+    }
+
+    DigestSubmission(const DigestSubmission&) = delete;
+    DigestSubmission& operator=(const DigestSubmission&) = delete;
+    DigestSubmission(DigestSubmission&&) = delete;
+    DigestSubmission& operator=(DigestSubmission&&) = delete;
+
+    int submit(uv_work_cb doDigest) noexcept {
+        if (!registered || userData == nullptr) {
+            std::terminate();
+        }
+        const int status = uv_queue_work(&crypto->uvLoop->nativeHandle,
+            &userData->cast<DigestWork>().uvWork, doDigest, digestDidFinish);
+        if (status != 0) {
+            return status; // Retain both cleanup obligations for the destructor.
+        }
+        // Native handoff: no throwing operations may intervene after submission.
+        // digestDidFinish now owns freeing the work and removing the registration.
+        std::ignore = userData.release();
+        registered = false;
+        return 0;
+    }
+
+private:
+    safe::Borrowed<Crypto> crypto = {};
+    std::unique_ptr<safe::Any> userData = nullptr;
+    bool registered = false;
+};
+
 } // namespace
 
 std::expected<safe::Owned<Crypto>, errors::Error>
@@ -326,12 +378,12 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         if (errorCode) {
             return JS_ThrowOutOfMemory(jsContext);
         }
-        DigestWork* submittedWork = &userData->cast<DigestWork>();
         safe::QuickJSValue completion(
             safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
             JS_DupValue(jsContext, argv[2])
         );
-        crypto->pendingDigests.insert_or_assign(&submittedWork->uvWork, std::move(completion));
+        DigestSubmission digestSubmission(crypto.borrow(), std::move(userData),
+            std::move(completion));
         const auto doDigest = [](uv_work_t* uvWork) noexcept {
             if (uvWork == nullptr || uvWork->data == nullptr) {
                 std::terminate();
@@ -345,17 +397,11 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
                 digestWork.opensslError = ERR_get_error();
             }
         };
-        submittedWork->uvWork.data = userData.get();
-        const int status = uv_queue_work(&crypto->uvLoop->nativeHandle, &submittedWork->uvWork,
-            doDigest, digestDidFinish);
+        const int status = digestSubmission.submit(doDigest);
         if (status != 0) {
-            crypto->pendingDigests.erase(&submittedWork->uvWork);
             return JS_ThrowInternalError(jsContext, "cryptoDigest: uv_queue_work: %s",
                 uv_strerror(status));
         }
-        // The map owns completion; after successful submission,
-        // digestDidFinish deletes the wrapper and its owned work allocation.
-        std::ignore = userData.release();
         return JS_UNDEFINED;
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
