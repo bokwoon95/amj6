@@ -11,8 +11,6 @@
 #include <expected>
 #include <functional>
 #include <map>
-#include <memory>
-#include <optional>
 #include <thread>
 
 namespace amj::javascript {
@@ -45,7 +43,7 @@ struct Timeout {
     // One setTimeout() registration.
     struct Timer {
         safe::QuickJSValue callback = {};
-        std::optional<safe::UvTimerHandle> uvTimerHandle = {};
+        safe::Owned<safe::UvTimerHandle> uvTimerHandle = {};
 
         ~Timer();
         void close();
@@ -53,10 +51,6 @@ struct Timeout {
 
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
-    safe::Borrower borrowers = {};
-
-    [[nodiscard]] Timeout* get() const noexcept;
-    [[nodiscard]] safe::Borrowed<Timeout> borrow() noexcept;
     std::function<void(JSContext*)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
     int32_t timerIDCounter = 0; // Last allocated timer ID; allocation starts at 1.
@@ -67,7 +61,7 @@ struct Timeout {
     Timeout() = default;
     // Returns validation failures; allocation exceptions propagate. Does not
     // initialize or run the borrowed loop; supply an initialized loop.
-    static std::expected<std::unique_ptr<Timeout>, errors::Error>
+    static std::expected<safe::Owned<Timeout>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
         std::function<void(JSContext*)> jsExecutePendingJobs);
     ~Timeout();
@@ -87,18 +81,18 @@ struct Timeout {
 // clamping, and forwarding extra callback arguments. Requires timeout's context
 // and owner thread. Libuv's zero-delay timer runs on a subsequent loop iteration.
 JSValue timeoutSet(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    Timeout& timeout);
+    safe::Borrowed<Timeout> borrowedTimeout);
 
 // timerID: nonnegative safe integer. Unknown/cleared IDs have no effect.
 // Returns undefined, or JS_EXCEPTION. Only cancels this state's timers.
 JSValue timeoutClear(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    Timeout& timeout);
+    safe::Borrowed<Timeout> borrowedTimeout);
 
 // Registers amj:timeout_impl, exporting timeoutSet and timeoutClear. Call once
 // per context before loading timeout.js. Borrows timeout, including on failure;
 // never deletes it. The host shuts it down before freeing the context and keeps
 // it alive through runtime destruction. Returns a context-owned module, or
 // nullptr with a pending exception.
-JSModuleDef* createTimeoutImplModule(JSContext* jsContext, Timeout& timeout);
+JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeout> borrowedTimeout);
 
 } // namespace amj::javascript

@@ -5,89 +5,47 @@
 #include <quickjs.h>
 
 #include <expected>
-#include <memory>
-#include <source_location>
 #include <system_error>
 #include <tuple>
 #include <utility>
 
 namespace amj::safe {
 
-// Opaque slots are reserved for wrapper recovery. getUserData() exposes a
-// separate application Any; it must not retain self-borrows or dependencies
-// requiring this runtime/context to close before they can be released.
-class QuickJSRuntime {
-public:
-    [[nodiscard]] static std::expected<QuickJSRuntime, std::error_code> create() noexcept;
-
-    ~QuickJSRuntime() noexcept;
+// Opaque slots refer to Owned-managed recovery bindings, not self-borrows.
+// Only recover bindings from live wrapper-created native objects. userData must
+// not retain dependencies that require this resource to close before release.
+struct QuickJSRuntime {
+    QuickJSRuntime() noexcept = default;
     QuickJSRuntime(const QuickJSRuntime&) = delete;
     QuickJSRuntime& operator=(const QuickJSRuntime&) = delete;
-    QuickJSRuntime(QuickJSRuntime&& other) noexcept : state(std::move(other.state)) {}
+    QuickJSRuntime(QuickJSRuntime&&) = delete;
     QuickJSRuntime& operator=(QuickJSRuntime&&) = delete;
 
-    [[nodiscard]] std::error_code
-    close(std::source_location sourceLocation = std::source_location::current()) noexcept;
+    [[nodiscard]] static std::expected<Owned<QuickJSRuntime>, std::error_code> create() noexcept;
+    static void close(QuickJSRuntime* quickJSRuntime) noexcept;
 
-    [[nodiscard]] JSRuntime*
-    get(std::source_location sourceLocation = std::source_location::current()) const noexcept;
-
-    [[nodiscard]] Borrowed<QuickJSRuntime>
-    borrow(std::source_location sourceLocation = std::source_location::current()) noexcept;
-
-    // Requires a live wrapper-created runtime with its reserved opaque slot intact.
-    [[nodiscard]] static Borrowed<QuickJSRuntime> borrow(JSRuntime* jsRuntime) noexcept;
-    [[nodiscard]] static Any& getUserData(JSRuntime* jsRuntime) noexcept;
-
-private:
-    QuickJSRuntime() noexcept = default;
-
-    struct State {
-        JSRuntime* ownedJSRuntime = nullptr;
-        bool closing = false;
-        Borrower borrowers = {};
-        Any selfPtr = {};
-        Any userData = {};
-    };
-    std::unique_ptr<State> state = nullptr;
+    JSRuntime* nativeHandle = nullptr; // Owned; released by JS_FreeRuntime.
+    bool closing = false;
+    Any selfPtr = {};
+    Any userData = {};
 };
 
-class QuickJSContext {
-public:
-    [[nodiscard]] static std::expected<QuickJSContext, std::error_code>
-    create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
-
-    ~QuickJSContext() noexcept;
+struct QuickJSContext {
+    QuickJSContext() noexcept = default;
     QuickJSContext(const QuickJSContext&) = delete;
     QuickJSContext& operator=(const QuickJSContext&) = delete;
-    QuickJSContext(QuickJSContext&& other) noexcept : state(std::move(other.state)) {}
+    QuickJSContext(QuickJSContext&&) = delete;
     QuickJSContext& operator=(QuickJSContext&&) = delete;
 
-    [[nodiscard]] std::error_code
-    close(std::source_location sourceLocation = std::source_location::current()) noexcept;
+    [[nodiscard]] static std::expected<Owned<QuickJSContext>, std::error_code>
+    create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
+    static void close(QuickJSContext* quickJSContext) noexcept;
 
-    [[nodiscard]] JSContext*
-    get(std::source_location sourceLocation = std::source_location::current()) const noexcept;
-
-    [[nodiscard]] Borrowed<QuickJSContext>
-    borrow(std::source_location sourceLocation = std::source_location::current()) noexcept;
-
-    // Requires a live wrapper-created context with its reserved opaque slot intact.
-    [[nodiscard]] static Borrowed<QuickJSContext> borrow(JSContext* jsContext) noexcept;
-    [[nodiscard]] static Any& getUserData(JSContext* jsContext) noexcept;
-
-private:
-    QuickJSContext() noexcept = default;
-
-    struct State {
-        Borrowed<QuickJSRuntime> quickJSRuntime = {};
-        JSContext* ownedJSContext = nullptr;
-        bool closing = false;
-        Borrower borrowers = {};
-        Any selfPtr = {};
-        Any userData = {};
-    };
-    std::unique_ptr<State> state = nullptr;
+    Borrowed<QuickJSRuntime> quickJSRuntime = {};
+    JSContext* nativeHandle = nullptr; // Owned; released by JS_FreeContext.
+    bool closing = false;
+    Any selfPtr = {};
+    Any userData = {};
 };
 
 class QuickJSValue {

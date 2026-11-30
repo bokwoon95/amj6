@@ -11,7 +11,6 @@
 #include <expected>
 #include <functional>
 #include <map>
-#include <memory>
 #include <thread>
 
 namespace amj::javascript {
@@ -41,10 +40,6 @@ namespace safe = amj::safe;
 struct Crypto {
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
-    safe::Borrower borrowers = {};
-
-    [[nodiscard]] Crypto* get() const noexcept;
-    [[nodiscard]] safe::Borrowed<Crypto> borrow() noexcept;
     std::function<void(JSContext*)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
     std::map<uv_work_t*, safe::QuickJSValue> pendingDigests =
@@ -53,7 +48,7 @@ struct Crypto {
 
     Crypto() = default;
     // Validation failures are returned; allocation exceptions propagate.
-    static std::expected<std::unique_ptr<Crypto>, errors::Error>
+    static std::expected<safe::Owned<Crypto>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
         std::function<void(JSContext*)> jsExecutePendingJobs);
     ~Crypto();
@@ -78,12 +73,12 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst thisValue, int 
 // Completion receives (error, result), with null error on success and null result
 // on failure. Returns undefined, or JS_EXCEPTION if submission fails.
 JSValue cryptoDigest(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    Crypto& crypto);
+    safe::Borrowed<Crypto> borrowedCrypto);
 
 // Registers amj:crypto_impl. Call once per context before loading crypto.js.
 // Borrows crypto, including on failure; never deletes it. The host shuts it down
 // before freeing the context and keeps it alive through runtime destruction.
 // Returns a context-owned module, or nullptr with a pending exception.
-JSModuleDef* createCryptoImplModule(JSContext* jsContext, Crypto& crypto);
+JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> borrowedCrypto);
 
 } // namespace amj::javascript

@@ -1,112 +1,143 @@
-# Safe resource wrappers
+# Safe ownership and borrowing
 
-`src/javascript` uses these wrappers for QuickJS, libuv, curl, and callback
-userdata. The former `src/owned` and `src/void_ptr` packages have been removed.
-Raw native pointers remain at C API boundaries; retained resource dependencies
-use tracked borrows. This is fail-fast lifetime checking, not shared ownership.
+`Owned<Resource>` owns an arbitrary heap-allocated object. `Borrowed<Resource>`
+tracks non-owning access to that object. Resource types such as `UvLoop`,
+`UvTimerHandle`, `CurlEasyHandle`, and `QuickJSContext` are not owning wrappers:
+use them through `Owned`, not as standalone native-resource owners.
 
-## Borrowing and storage
+## Pointer interface
 
-- `Borrowed<T>` is move-only. Use `.borrow()` for another registration and
-  `.get()` to access the native resource or service. Resetting or moving a borrow
-  releases/transfers its registration; a borrow does not extend ownership.
-- Closing/destroying an owner while borrowers remain terminates with diagnostics.
-  Shut down its registrations before checking the owner's final borrowers.
-- `Any` owns its concrete payload, including move-only structs and `Borrowed<T>`.
-  Its checked `assign()` preserves the old payload on allocation failure; always
-  check the returned error. Clear storage with `any = Any()`.
-- `Any::cast<T>()` checks the concrete payload type with RTTI. Empty storage and
-  type mismatches terminate. `hasValue()` describes storage, not whether a
-  contained pointer or borrow is nonempty.
-- An `Any` containing a raw pointer owns only that pointer value. It neither owns
-  nor tracks the pointed-to object. Casting a foreign `void*` to `Any*` is not
-  validated: it must already point to a live `Any` supplied by our registration.
-
-## QuickJS ownership and callback recovery
-
-`QuickJSRuntime` and `QuickJSContext` own stable heap state. Their native opaque
-slots point to an embedded `Any selfPtr` containing the private `State*`. Never
-replace those slots. The owning wrapper may move without invalidating recovery.
-
-Callbacks recover tracked borrows through:
+- Both pointer types are move-only and default to empty. Moves transfer the
+  ownership/registration without relocating the resource or borrower anchor.
+- `.get()` returns `Resource*`; `->` and `*` access that same object. All three
+  terminate with diagnostics on empty/moved-from access, rather than returning
+  null or allowing an unchecked dereference. `operator bool()` tests presence.
+- `Owned::borrow()` and `Borrowed::borrow()` create another tracked registration.
+  A borrow does not extend ownership. Destroying or resetting it unlinks it.
+- `Owned::reset()` returns void. It checks outstanding borrowers before releasing
+  the resource; violations print borrow creation locations and terminate. The
+  destructor and move-assignment use this same path. There is no public release().
+- The owner can be reused after reset by move-assigning another owner into it.
+  Closing one allocation does not affect a replacement allocation's borrows.
+- Native API access is explicit: `uvLoop->nativeHandle` is an embedded `uv_loop_t`,
+  while `quickJSContext->nativeHandle` is a `JSContext*`. For example:
 
 ```cpp
-safe::QuickJSContext::borrow(jsContext);
-safe::QuickJSRuntime::borrow(jsRuntime);
+std::expected<safe::Owned<safe::UvLoop>, std::error_code> loopResult = safe::UvLoop::create();
+// Handle a failed result before accessing value().
+safe::Owned<safe::UvLoop> uvLoop = std::move(loopResult.value());
+uv_run(&uvLoop->nativeHandle, UV_RUN_DEFAULT);
+uvLoop.reset();
 ```
 
-These static overloads require live wrapper-created native objects with intact
-opaque slots. They return valid, nonempty borrows or terminate for detectable
-contract violations. Dangling pointers and arbitrary foreign opaque pointers
-cannot be validated safely.
+Ordinary objects can be owned directly, for example `Owned<int>(42)` or
+`Owned<std::string>(std::string("text"))`. Nonmovable objects can be constructed
+in their final allocation with `Owned<Resource>(std::make_unique<Resource>(args...))`.
+Allocating owner constructors can throw. Factories initialize native resources
+only after creating their owner and callback metadata, and report initialization
+failures through their existing expected/error interfaces.
 
-`getUserData(nativePointer)` exposes the state's separate application `Any`.
-Store application-defined structs there rather than adding application types to
-this package. Do not store a context/runtime self-borrow there, directly or
-inside a payload, and release dependencies on that context/runtime before closing
-it. Neither `selfPtr` nor a JS-owned carrier should create a self-borrow cycle.
+The checks protect object lifetime, not arbitrary raw-pointer escapes, data races,
+container buffer invalidation, or external storage referenced by string_view/span.
+Do not retain a derived pointer/view after the borrow that justified it ends.
 
-`QuickJSValue` requires a context borrow even for callback-local values. Values
-and `QuickJSPromise` are copyable, duplicating JS references and registrations.
-`release()` transfers a JS reference to QuickJS and releases its context borrow.
-The getter returns a raw value by value: use a local `JSValue` when a C API needs
-its address.
+## Consuming resource cleanup
 
-## Native registrations
+Types needing special cleanup implement `static void close(Resource*) noexcept`.
+Owned transfers the allocation to that operation only after validating borrowers.
+The operation must destroy it synchronously, schedule its eventual destruction,
+or diagnose an unrecoverable cleanup-contract violation and terminate. It never
+returns ownership or an error to Owned. Types without this customization are
+simply deleted normally. Custom cleanup also runs if adopting a resource fails
+while allocating the owner's tracking metadata.
 
-Curl easy/multi and libuv timer/poll/async handles own stable heap state and
-`Any userData`. Populate payloads once, not on each callback.
+UV close callbacks delete the entire resource allocation. The resource retains
+its application userData and loop borrow until that callback runs. The owner is
+already empty after reset; drain libuv before resetting the loop owner. A busy
+loop or failed curl cleanup is fatal, not a silently ignored error. Explicit
+curl attach/detach operations still report operational errors to callers.
 
-- Curl callbacks check userdata for null, cast it to `Any*`, and recover the
-  concrete payload. `getUserDataPointer()` supplies the registration-owned
-  address. Easy creation installs it in `CURLOPT_PRIVATE`; never replace that
-  option. Configure other data slots with compatible callbacks, since default
-  curl I/O callbacks expect `FILE*`.
-- Libuv reserves native `handle->data` for an embedded `Any selfPtr` containing
-  private `State*`. Check the native handle and data for null, then use the
-  corresponding wrapper's static `getUserData(handle)` for application storage.
-  Never overwrite the slot or call `uv_close()` on a wrapped handle directly.
-- Libuv payloads and loop borrows survive `close()` until the native close
-  callback deletes registration state. Keep borrowed services alive through that
-  drain, including after failed setup of an individual registration.
-- Curl easy handles start detached. Configure callbacks, userdata, and stable
-  operation storage before `attach(multi.borrow())`. `detach()` retains userdata;
-  `close()` releases it after native cleanup. Failures preserve wrapper ownership
-  and association bookkeeping for cleanup retry. Close easy handles before multi.
-- Curl global initialization remains the embedding host's responsibility.
+Service shutdown is separate from owner destruction. FetchClient::shutdown(),
+Timeout::shutdown(), and Crypto::shutdown() release native registrations and JS
+references. Run these while QuickJS is alive, drain deferred callbacks, and let
+JS carriers finalize before resetting the service owners. Their registrations
+must not be mistaken for self-pointer metadata: they hold real tracked borrows.
 
-## JavaScript service lifetimes
+## Any and callback metadata
 
-`Timeout`, `Crypto`, `FetchClient`, `FetchState`, and `ConsoleSink` implement their
-own tracking and have stable addresses. JS carriers own `Any` payloads containing
-service borrows (or an owned `FetchResponse` containing a client borrow). They do
-not borrow their own QuickJS context. Host-owned callback/Promise references must
-be released explicitly; these borrowed carriers have no GC-mark callback.
+- Any owns its concrete payload, including move-only structs and Borrowed values.
+  assign() preserves the old payload on allocation failure and returns an error
+  that must be checked. Its exception policy is unchanged. Clear with `any = Any()`.
+- cast<T>() checks the concrete payload type with RTTI. Empty storage and type
+  mismatches terminate. It does not verify a raw pointer's lifetime.
+- An Any containing a raw pointer owns only the pointer value, not its pointee.
+  Casting a foreign void* to Any* is not validated: the native callback contract
+  must already establish that it points to live registration storage.
 
-Fetch states are keyed by monotonically allocated IDs, never by persistent native
-pointer identity. Curl completion recovers the state through `CURLINFO_PRIVATE`
-using its historical `char**` output convention. An easy handle can be closed
-without losing response identity, buffered data, or pending response errors.
+Libuv native handle->data points to the resource's embedded Any selfPtr, containing
+its non-owning resource pointer. After checking handle/data for null, callbacks
+recover the resource and access its userData directly:
 
-Teardown runs on the owner thread, after application JS and active callbacks stop:
+```cpp
+safe::UvTimerHandle* uvTimerHandle =
+    static_cast<safe::Any*>(nativeTimer->data)->cast<safe::UvTimerHandle*>();
+```
 
-1. Shut down services while QuickJS is alive. Close curl registrations and release
-   retained JS values and service-level context borrows without executing JS.
-2. Drain libuv closures and work completions. Detached crypto work retains its
-   loop borrow but releases its service/context dependencies; workers never use JS.
-3. Release other host-owned JS values and close contexts, then runtime. Keep
-   services alive through JS carrier finalization.
-4. Destroy services after registration/carrier borrows are released.
-5. Close the loop after all requests, handles, and loop borrows are gone.
+Do not overwrite data or call uv_close directly. The raw self-pointer is valid
+under libuv's callback lifecycle, including the final close callback. It is not
+an independent registration and must not become a self-borrow cycle. Application
+payloads retaining a separate service use Borrowed<Service> instead.
 
-Preserve the first pending native error during cleanup. A failed curl detach
-retains storage for retry; do not destroy its callback targets. Destruction with
-unresolved registrations/borrows is fatal. See `src/javascript/README.md` for the
-embedding contract; there is not yet an application invocation host in this repo.
+Curl callbacks receive `&curlHandle->userData` as Any*. Easy creation installs
+that address in CURLOPT_PRIVATE; do not replace it. Configure matching callbacks
+when using other data slots; default curl I/O callbacks expect FILE*, not Any*.
+FetchState owns its easy registration, whose userdata holds a raw FetchState*
+for callbacks only. This pointer cannot outlive that registration: state teardown
+closes the easy handle before releasing callback-dependent state storage. Multi
+and libuv registration payloads retain tracked FetchClient borrows.
 
-## Validation
+## QuickJS callback recovery
 
-After source changes, run `./scripts/lint.ps1 -changed -quiet`,
-`./scripts/build.ps1 -quiet`, and the relevant existing tests. The existing text
-fixture exercises safe QuickJS ownership; it is not integration coverage for
-fetch, timers, or crypto. Do not infer service runtime coverage from that suite.
+Runtime/context native opaque slots point to embedded Any storage containing a
+pointer to a generic Owned-managed recovery binding. This binding and its borrower
+anchor remain stable when Owned moves. Neither resource type contains a borrower
+list, borrower pointer, or borrow() method.
+
+Callbacks needing a tracked context borrow use the generic owner API:
+
+```cpp
+safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext));
+```
+
+Only use this with a live factory-created native context and an intact reserved
+opaque slot. Owner cleanup marks its binding as closing before native finalizers
+run, preventing new borrows. Context cleanup clears the opaque slot before freeing
+its native reference because QuickJS can retain internal context references.
+Bindings do not validate arbitrary dangling pointers and must not escape their
+native lifetime boundary. Runtime finalizers may still inspect application data
+through the recovery binding while native cleanup is running.
+
+QuickJSValue retains a tracked context borrow even for callback-local values.
+It and QuickJSPromise are copyable, duplicating JS references and registrations.
+QuickJSValue::release() transfers a JS reference to QuickJS and releases the context
+borrow. JS-owned service carriers must not retain context borrows: their finalizers
+may require context/runtime destruction to run. Application userData must not
+retain self-borrows or dependencies requiring its own resource to close first.
+
+## Teardown and validation
+
+On the owner thread, after application JS and active callbacks stop:
+
+1. Shut down services and release retained JS references/context dependencies.
+2. Drain libuv closures and native work completions, even after a pending error.
+3. Release remaining JS values and reset context owners, then the runtime owner.
+   Keep borrowed services alive through JS carrier finalization.
+4. Reset service owners after their registration/carrier borrows are gone.
+5. Reset the loop owner after all handles, requests, and loop borrows are gone.
+
+See `src/javascript/README.md` for the embedding contract. No invocation host is
+implemented here yet. Curl global initialization remains the host's responsibility.
+
+Run `./scripts/lint.ps1 -changed -quiet`, `./scripts/build.ps1 -quiet`, and relevant
+existing tests. The text fixture covers QuickJS ownership, not runtime integration
+coverage for fetch, timers, or crypto.

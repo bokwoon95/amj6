@@ -233,41 +233,24 @@ private:
     Borrower* next = nullptr;
 };
 
-template <typename T> inline constexpr bool isResourceView = false;
-
-template <typename CharT, typename Traits>
-inline constexpr bool isResourceView<std::basic_string_view<CharT, Traits>> = true;
-
-template <typename T, std::size_t Extent>
-inline constexpr bool isResourceView<std::span<T, Extent>> = true;
-
-template <typename Resource> class Borrowed {
+template <typename T> class Borrowed {
 public:
-    using BorrowedResource = decltype(std::declval<const Resource&>().get());
-    static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
-        "Borrowed requires a scalar, string_view or span resource handle");
-    static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
-        "Borrowed requires an unqualified resource handle");
-    static_assert(std::is_nothrow_default_constructible_v<BorrowedResource>,
-        "Borrowed requires a nothrow default-constructible resource handle");
-
     Borrowed() = default;
 
-    Borrowed(std::source_location sourceLocation, Borrower& previous,
-        BorrowedResource borrowedResource) noexcept
-        : borrower(sourceLocation, previous), borrowedResource(borrowedResource) {}
+    Borrowed(std::source_location sourceLocation, Borrower& previous, T* resource) noexcept
+        : borrower(sourceLocation, previous), resource(resource) {}
 
     ~Borrowed() = default;
     Borrowed(const Borrowed&) = delete;
     Borrowed& operator=(const Borrowed&) = delete;
     Borrowed(Borrowed&& other) noexcept
-        : borrower(std::move(other.borrower)), borrowedResource(other.borrowedResource) {}
+        : borrower(std::move(other.borrower)), resource(other.resource) {}
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
         }
         borrower = std::move(other.borrower);
-        borrowedResource = other.borrowedResource;
+        resource = other.resource;
         return *this;
     }
 
@@ -277,53 +260,79 @@ public:
 
     void reset() noexcept {
         borrower.reset();
+        resource = nullptr;
     }
 
-    [[nodiscard]] BorrowedResource
+    [[nodiscard]] T* operator->() const noexcept {
+        return get();
+    }
+
+    [[nodiscard]] T& operator*() const noexcept {
+        return *get();
+    }
+
+    [[nodiscard]] T*
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (borrower.empty()) {
+        if (borrower.empty() || resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": borrowed handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return borrowedResource;
+        return resource;
     }
 
-    [[nodiscard]] Borrowed<Resource>
+    [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (borrower.empty()) {
+        if (borrower.empty() || resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": borrowed handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<Resource>(sourceLocation, borrower, borrowedResource);
+        return Borrowed<T>(sourceLocation, borrower, resource);
     }
 
 private:
     mutable Borrower borrower = {};
-    BorrowedResource borrowedResource = {};
+    T* resource = nullptr;
 };
 
-template <typename Resource> class Owned {
+// Owns a stable object and a separate stable native-recovery binding. Resource::close(Resource*)
+// may consume the allocation synchronously or defer its destruction; it must not throw.
+// Types without that customization are deleted normally. Adopt before initializing
+// native resources so allocation failures cannot bypass their cleanup protocol.
+template <typename T> class Owned {
 public:
-    using BorrowedResource = decltype(std::declval<const Resource&>().get());
-    static_assert(std::is_scalar_v<BorrowedResource> || isResourceView<BorrowedResource>,
-        "Owned requires a supported resource handle");
-    static_assert(!std::is_const_v<BorrowedResource> && !std::is_volatile_v<BorrowedResource>,
-        "Owned requires an unqualified resource handle");
-    static_assert(std::is_nothrow_destructible_v<Resource>);
-    static_assert(noexcept(std::declval<const Resource&>().get()));
+    // Non-owning native recovery metadata. Only retain its pointer in bindings
+    // whose native lifetime is bounded by this owner's consuming close operation.
+    struct Binding {
+        T* resource = nullptr;
+        mutable Borrower borrowers = {};
+        bool closing = false;
+    };
 
     Owned() noexcept = default;
 
-    explicit Owned(Resource resource)
-        : state(std::make_unique<State>(std::in_place, std::move(resource))) {}
+    explicit Owned(T resource) : Owned(std::make_unique<T>(std::move(resource))) {}
 
-    template <typename... Args>
-    explicit Owned(std::in_place_t, Args&&... args)
-        : state(std::make_unique<State>(std::in_place, std::forward<Args>(args)...)) {}
+    explicit Owned(std::unique_ptr<T> resource) : resource(std::move(resource)) {
+        try {
+            if (this->resource != nullptr) {
+                binding = std::make_unique<Binding>();
+                binding->resource = this->resource.get();
+            }
+        } catch (...) {
+            // This constructor has not completed, so ~Owned will not run.
+            // Custom resources still need their consuming cleanup on failure.
+            if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
+                static_assert(noexcept(T::close(this->resource.get())));
+                static_assert(std::is_void_v<decltype(T::close(this->resource.get()))>);
+                T::close(this->resource.release());
+            }
+            throw;
+        }
+    }
 
     ~Owned() noexcept {
         reset();
@@ -336,64 +345,99 @@ public:
             return *this;
         }
         reset();
-        state = std::move(other.state);
+        resource = std::move(other.resource);
+        binding = std::move(other.binding);
         return *this;
     }
 
     explicit operator bool() const noexcept {
-        return state != nullptr;
+        return resource != nullptr;
     }
 
     void reset(std::source_location sourceLocation = std::source_location::current()) noexcept {
-        if (state == nullptr) {
+        if (resource == nullptr) {
             return;
         }
-        if (!state->borrowers.empty()) {
+        if (!binding->borrowers.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": released owned resource with outstanding borrowers:\n"}));
-            for (const Borrower& borrower : state->borrowers) {
+            for (const Borrower& borrower : binding->borrowers) {
                 print(std::cerr,
                     std::to_array<PrintArg>({"- ", borrower.getSourceLocation(), "\n"}));
             }
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        state.reset();
+        binding->closing = true;
+        if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
+            static_assert(noexcept(T::close(resource.get())));
+            static_assert(std::is_void_v<decltype(T::close(resource.get()))>);
+            T::close(resource.release());
+        } else {
+            static_assert(std::is_nothrow_destructible_v<T>);
+            resource.reset();
+        }
+        binding.reset();
     }
 
-    [[nodiscard]] BorrowedResource
+    [[nodiscard]] T* operator->() const noexcept {
+        return get();
+    }
+
+    [[nodiscard]] T& operator*() const noexcept {
+        return *get();
+    }
+
+    [[nodiscard]] T*
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (state == nullptr) {
+        if (resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": owned handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return std::as_const(state->resource).get();
+        return resource.get();
     }
 
-    [[nodiscard]] Borrowed<Resource>
+    [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (state == nullptr) {
+        if (resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": owned handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<Resource>(sourceLocation, state->borrowers,
-            std::as_const(state->resource).get());
+        return Borrowed<T>(sourceLocation, binding->borrowers, resource.get());
+    }
+
+    // The native API must guarantee that its binding is still alive. This
+    // cannot validate an arbitrary dangling void*. Resource types do not borrow.
+    [[nodiscard]] static Borrowed<T> borrow(void* nativeData,
+        std::source_location sourceLocation = std::source_location::current()) noexcept {
+        if (nativeData == nullptr) {
+            print(std::cerr,
+                std::to_array<PrintArg>({sourceLocation, ": missing native ownership binding\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        Binding* binding = static_cast<Any*>(nativeData)->cast<Binding*>();
+        if (binding == nullptr || binding->resource == nullptr || binding->closing) {
+            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
+                                 ": invalid or closing native ownership binding\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return Borrowed<T>(sourceLocation, binding->borrowers, binding->resource);
+    }
+
+    // For native callback recovery only, never an independently retained lifetime claim.
+    [[nodiscard]] Binding* getBinding() const noexcept {
+        return binding.get();
     }
 
 private:
-    struct State {
-        template <typename... Args>
-        explicit State(std::in_place_t, Args&&... args) : resource(std::forward<Args>(args)...) {}
-
-        Resource resource = {};
-        mutable Borrower borrowers = {};
-    };
-
-    std::unique_ptr<State> state = nullptr;
+    std::unique_ptr<T> resource = nullptr;
+    std::unique_ptr<Binding> binding = nullptr;
 };
 
 } // namespace amj::safe

@@ -6,37 +6,17 @@
 
 #include <quickjs.h>
 
-#include <array>
 #include <exception>
 #include <functional>
-#include <iostream>
 #include <memory>
 #include <new>
 #include <optional>
-#include <source_location>
 #include <string>
 #include <system_error>
 #include <tuple>
 
 namespace amj::javascript {
 namespace safe = amj::safe;
-
-ConsoleSink::~ConsoleSink() {
-    if (!borrowers.empty()) {
-        safe::print(std::cerr,
-            std::to_array<safe::PrintArg>({"ConsoleSink destroyed with outstanding borrowers\n"}));
-        safe::printStackTrace(std::cerr, 1, 30);
-        std::terminate();
-    }
-}
-
-ConsoleSink* ConsoleSink::get() const noexcept {
-    return const_cast<ConsoleSink*>(this);
-}
-
-safe::Borrowed<ConsoleSink> ConsoleSink::borrow() noexcept {
-    return safe::Borrowed<ConsoleSink>(std::source_location::current(), borrowers, this);
-}
 
 JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv, int /* magic */, JSValueConst* functionData) {
@@ -90,7 +70,9 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int arg
     }
 }
 
-JSModuleDef* createConsoleImplModule(JSContext* jsContext, ConsoleSink& consoleSink) {
+JSModuleDef* createConsoleImplModule(JSContext* jsContext,
+    safe::Borrowed<ConsoleSink> borrowedConsoleSink) {
+    ConsoleSink const& consoleSink = *borrowedConsoleSink;
     try {
         if (!consoleSink.callback) {
             JS_ThrowTypeError(jsContext, "createConsoleImplModule requires a consoleSink callback");
@@ -117,13 +99,15 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext, ConsoleSink& consoleS
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
-            JS_NewObjectProtoClass(jsContext, JS_NULL, consoleClassID));
+        safe::QuickJSValue modulePrivateValue(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+            JS_NewObjectProtoClass(jsContext, JS_NULL, consoleClassID)
+        );
         if (JS_IsException(modulePrivateValue.get())) {
             return nullptr;
         }
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(consoleSink.borrow());
+        const std::error_code errorCode = userData->assign(borrowedConsoleSink.borrow());
         if (errorCode) {
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
@@ -137,14 +121,18 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext, ConsoleSink& consoleS
         std::ignore = userData.release();
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:console_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
-                const safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
-                    JS_GetModulePrivateValue(jsContext, jsModuleDef));
+                const safe::QuickJSValue modulePrivateValue(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                    JS_GetModulePrivateValue(jsContext, jsModuleDef)
+                );
                 if (JS_IsException(modulePrivateValue.get())) {
                     return -1;
                 }
                 JSValueConst functionData = modulePrivateValue.get();
-                safe::QuickJSValue function(safe::QuickJSContext::borrow(jsContext),
-                    JS_NewCFunctionData(jsContext, consoleWrite, 2, 0, 1, &functionData));
+                safe::QuickJSValue function(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                    JS_NewCFunctionData(jsContext, consoleWrite, 2, 0, 1, &functionData)
+                );
                 if (JS_IsException(function.get())) {
                     return -1;
                 }

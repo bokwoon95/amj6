@@ -26,14 +26,12 @@
 #include <exception>
 #include <expected>
 #include <functional>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <new>
 #include <optional>
-#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -75,8 +73,10 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
     FetchRequest fetchRequest;
 
     // Get method string.
-    const safe::QuickJSValue methodJSValue(safe::QuickJSContext::borrow(&jsContext),
-        JS_GetPropertyStr(&jsContext, jsValue, "method"));
+    const safe::QuickJSValue methodJSValue(
+        safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+        JS_GetPropertyStr(&jsContext, jsValue, "method")
+    );
     if (JS_IsException(methodJSValue.get())) {
         return std::nullopt;
     }
@@ -101,10 +101,12 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
     }
 
     // Get url string.
-    const std::optional<std::string> url =
-        jsToString(&jsContext, safe::QuickJSValue(safe::QuickJSContext::borrow(&jsContext),
-                                   JS_GetPropertyStr(&jsContext, jsValue, "url"))
-                                   .get());
+    const std::optional<std::string> url = jsToString(&jsContext,
+        safe::QuickJSValue(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+            JS_GetPropertyStr(&jsContext, jsValue, "url")
+        )
+            .get());
     if (!url.has_value()) {
         return std::nullopt;
     }
@@ -129,8 +131,10 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
     fetchRequest.url = url.value();
 
     // Get headers array.
-    const safe::QuickJSValue headersJSValue(safe::QuickJSContext::borrow(&jsContext),
-        JS_GetPropertyStr(&jsContext, jsValue, "headers"));
+    const safe::QuickJSValue headersJSValue(
+        safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+        JS_GetPropertyStr(&jsContext, jsValue, "headers")
+    );
     if (JS_IsException(headersJSValue.get())) {
         return std::nullopt;
     }
@@ -143,15 +147,19 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
             return std::nullopt;
         }
         const std::optional<uint32_t> headersLength = jsToUint32(&jsContext,
-            safe::QuickJSValue(safe::QuickJSContext::borrow(&jsContext),
-                JS_GetPropertyStr(&jsContext, headersJSValue.get(), "length"))
+            safe::QuickJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                JS_GetPropertyStr(&jsContext, headersJSValue.get(), "length")
+            )
                 .get());
         if (!headersLength.has_value()) {
             return std::nullopt;
         }
         for (uint32_t index = 0; index < headersLength.value(); index++) {
-            const safe::QuickJSValue headerJSValue(safe::QuickJSContext::borrow(&jsContext),
-                JS_GetPropertyUint32(&jsContext, headersJSValue.get(), index));
+            const safe::QuickJSValue headerJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                JS_GetPropertyUint32(&jsContext, headersJSValue.get(), index)
+            );
             if (JS_IsException(headerJSValue.get())) {
                 return std::nullopt;
             }
@@ -162,8 +170,10 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
             }
             // Make sure header array has at least two elements.
             const std::optional<uint32_t> headerLength = jsToUint32(&jsContext,
-                safe::QuickJSValue(safe::QuickJSContext::borrow(&jsContext),
-                    JS_GetPropertyStr(&jsContext, headerJSValue.get(), "length"))
+                safe::QuickJSValue(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                    JS_GetPropertyStr(&jsContext, headerJSValue.get(), "length")
+                )
                     .get());
             if (!headerLength.has_value()) {
                 return std::nullopt;
@@ -175,10 +185,12 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
                 return std::nullopt;
             }
             // Get header name.
-            const std::optional<std::string> headerName =
-                jsToString(&jsContext, safe::QuickJSValue(safe::QuickJSContext::borrow(&jsContext),
-                                           JS_GetPropertyUint32(&jsContext, headerJSValue.get(), 0))
-                                           .get());
+            const std::optional<std::string> headerName = jsToString(&jsContext,
+                safe::QuickJSValue(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                    JS_GetPropertyUint32(&jsContext, headerJSValue.get(), 0)
+                )
+                    .get());
             if (!headerName.has_value()) {
                 return std::nullopt;
             }
@@ -197,10 +209,12 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
                 return std::nullopt;
             }
             // Get header value.
-            const std::optional<std::string> headerValue =
-                jsToString(&jsContext, safe::QuickJSValue(safe::QuickJSContext::borrow(&jsContext),
-                                           JS_GetPropertyUint32(&jsContext, headerJSValue.get(), 1))
-                                           .get());
+            const std::optional<std::string> headerValue = jsToString(&jsContext,
+                safe::QuickJSValue(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                    JS_GetPropertyUint32(&jsContext, headerJSValue.get(), 1)
+                )
+                    .get());
             if (!headerValue.has_value()) {
                 return std::nullopt;
             }
@@ -279,8 +293,10 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
     }
 
     // Get body string or byte array.
-    const safe::QuickJSValue bodyJSValue(safe::QuickJSContext::borrow(&jsContext),
-        JS_GetPropertyStr(&jsContext, jsValue, "body"));
+    const safe::QuickJSValue bodyJSValue(
+        safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+        JS_GetPropertyStr(&jsContext, jsValue, "body")
+    );
     if (JS_IsException(bodyJSValue.get())) {
         return std::nullopt;
     }
@@ -303,8 +319,10 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
         } else if (JS_GetTypedArrayType(bodyJSValue.get()) == JS_TYPED_ARRAY_UINT8) {
             std::size_t offset = 0;
             std::size_t length = 0;
-            const safe::QuickJSValue arrayBufferJSValue(safe::QuickJSContext::borrow(&jsContext),
-                JS_GetTypedArrayBuffer(&jsContext, bodyJSValue.get(), &offset, &length, nullptr));
+            const safe::QuickJSValue arrayBufferJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+                JS_GetTypedArrayBuffer(&jsContext, bodyJSValue.get(), &offset, &length, nullptr)
+            );
             if (JS_IsException(arrayBufferJSValue.get())) {
                 return std::nullopt;
             }
@@ -353,43 +371,16 @@ std::optional<FetchRequest> FetchRequest::create(JSContext& jsContext, JSValueCo
     return fetchRequest;
 }
 
-FetchState* FetchState::get() const noexcept {
-    return const_cast<FetchState*>(this);
-}
-
-safe::Borrowed<FetchState> FetchState::borrow() noexcept {
-    return safe::Borrowed<FetchState>(std::source_location::current(), borrowers, this);
-}
-
 FetchState::~FetchState() {
-    std::ignore = close();
-    if (!borrowers.empty()) {
-        safe::print(std::cerr,
-            std::to_array<safe::PrintArg>({"FetchState destroyed with outstanding borrowers\n"}));
-        safe::printStackTrace(std::cerr, 1, 30);
-        std::terminate();
-    }
+    shutdown();
 }
 
-errors::Error FetchState::close() noexcept {
-    errors::Error error;
-    try {
-        if (curlEasyHandle.has_value()) {
-            const std::error_code errorCode = curlEasyHandle.value().close();
-            if (errorCode) {
-                error.errorCode = errorCode;
-                return error; // Preserve registration and its dependent storage on failure.
-            }
-            curlEasyHandle.reset();
-        }
-    } catch (...) {
-        std::terminate();
-    }
+void FetchState::shutdown() noexcept {
+    curlEasyHandle.reset();
     curl_slist_free_all(ownedCurlRequestHeaders);
     ownedCurlRequestHeaders = nullptr;
     responseReadyPromise = {};
     responseReadPromise = std::nullopt;
-    return error;
 }
 
 // Passed as CURLOPT_HEADERFUNCTION to read the response headers.
@@ -400,9 +391,8 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         if (userdata == nullptr) {
             std::terminate();
         }
-        FetchState& fetchState =
-            *static_cast<safe::Any*>(userdata)->cast<safe::Borrowed<FetchState>>().get();
-        if (!fetchState.curlEasyHandle.has_value()) {
+        FetchState& fetchState = *static_cast<safe::Any*>(userdata)->cast<FetchState*>();
+        if (!fetchState.curlEasyHandle) {
             std::terminate();
         }
         if (integers::multiplyOverflows(size, nitems)) {
@@ -453,7 +443,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
 
         // If we reach here, response headers have completed. Get the responseCode.
         long responseCode = 0;
-        CURLcode curlCode = curl_easy_getinfo(fetchState.curlEasyHandle.value().get(),
+        CURLcode curlCode = curl_easy_getinfo(fetchState.curlEasyHandle->nativeHandle,
             CURLINFO_RESPONSE_CODE, &responseCode);
         if (curlCode != CURLE_OK) {
             fetchState.error = errors::message(curl_easy_strerror(curlCode));
@@ -474,7 +464,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         if (responseCode == 301 || responseCode == 302 || responseCode == 303 ||
             responseCode == 307 || responseCode == 308) {
             curl_header* curlHeader = nullptr;
-            const CURLHcode curlHCode = curl_easy_header(fetchState.curlEasyHandle.value().get(),
+            const CURLHcode curlHCode = curl_easy_header(fetchState.curlEasyHandle->nativeHandle,
                 "location", 0, CURLH_HEADER, -1, &curlHeader);
             if (curlHCode != CURLHE_OK) {
                 if (curlHCode != CURLHE_MISSING && curlHCode != CURLHE_NOHEADERS) {
@@ -494,7 +484,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         // CURLINFO_EFFECTIVE_URL requires char**.
         // NOLINTNEXTLINE(misc-const-correctness)
         char* effectiveURL = nullptr;
-        curlCode = curl_easy_getinfo(fetchState.curlEasyHandle.value().get(),
+        curlCode = curl_easy_getinfo(fetchState.curlEasyHandle->nativeHandle,
             CURLINFO_EFFECTIVE_URL, &effectiveURL);
         if (curlCode != CURLE_OK) {
             fetchState.error = errors::message("Could not obtain response URL");
@@ -507,7 +497,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         // Get the responseHeaders.
         curl_header* curlHeader = nullptr;
         while (true) {
-            curlHeader = curl_easy_nextheader(fetchState.curlEasyHandle.value().get(), CURLH_HEADER,
+            curlHeader = curl_easy_nextheader(fetchState.curlEasyHandle->nativeHandle, CURLH_HEADER,
                 -1, curlHeader);
             if (curlHeader == nullptr) {
                 break;
@@ -535,8 +525,7 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
         if (userdata == nullptr) {
             std::terminate();
         }
-        FetchState& fetchState =
-            *static_cast<const safe::Any*>(userdata)->cast<safe::Borrowed<FetchState>>().get();
+        FetchState& fetchState = *static_cast<const safe::Any*>(userdata)->cast<FetchState*>();
         if (integers::multiplyOverflows(size, nmemb)) {
             return CURL_WRITEFUNC_ERROR;
         }
@@ -571,7 +560,7 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
     }
 }
 
-std::expected<std::unique_ptr<FetchClient>, errors::Error> FetchClient::create(
+std::expected<safe::Owned<FetchClient>, errors::Error> FetchClient::create(
     safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
     errors::Error& pendingError, std::function<void(JSContext&)> jsExecutePendingJobs
 ) {
@@ -580,44 +569,46 @@ std::expected<std::unique_ptr<FetchClient>, errors::Error> FetchClient::create(
             errors::message("FetchClient requires context, loop, and completion hook")
         );
     }
-    std::unique_ptr<FetchClient> fetchClient(new FetchClient(std::move(quickJSContext),
-        std::move(uvLoop), pendingError));
+    safe::Owned<FetchClient> ownedFetchClient(std::unique_ptr<FetchClient>(
+        new FetchClient(std::move(quickJSContext), std::move(uvLoop), pendingError)
+    ));
+    FetchClient* fetchClient = ownedFetchClient.get();
     // Install service borrows only after every fallible setup step succeeds.
     // Rollback can then defer native closure without retaining a dying service.
     safe::Any asyncData;
     safe::Any timerData;
     safe::Any multiData;
-    std::error_code errorCode = asyncData.assign(fetchClient->borrow());
+    std::error_code errorCode = asyncData.assign(ownedFetchClient.borrow());
     if (!errorCode) {
-        errorCode = timerData.assign(fetchClient->borrow());
+        errorCode = timerData.assign(ownedFetchClient.borrow());
     }
     if (!errorCode) {
-        errorCode = multiData.assign(fetchClient->borrow());
+        errorCode = multiData.assign(ownedFetchClient.borrow());
     }
     if (errorCode) {
         return std::unexpected(errors::Error{.errorCode = errorCode});
     }
-    std::expected<safe::UvAsyncHandle, std::error_code> asyncResult =
+    std::expected<safe::Owned<safe::UvAsyncHandle>, std::error_code> asyncResult =
         safe::UvAsyncHandle::create(fetchClient->uvLoop.borrow(), FetchClient::uvAsyncCallback, {});
     if (!asyncResult.has_value()) {
         return std::unexpected(errors::Error{.errorCode = asyncResult.error()});
     }
-    fetchClient->uvAsyncHandle.emplace(std::move(asyncResult.value()));
-    uv_unref(reinterpret_cast<uv_handle_t*>(fetchClient->uvAsyncHandle.value().get()));
-    std::expected<safe::UvTimerHandle, std::error_code> timerResult =
+    fetchClient->uvAsyncHandle = std::move(asyncResult.value());
+    uv_unref(reinterpret_cast<uv_handle_t*>(&fetchClient->uvAsyncHandle->nativeHandle));
+    std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> timerResult =
         safe::UvTimerHandle::create(fetchClient->uvLoop.borrow(), {});
     if (!timerResult.has_value()) {
         return std::unexpected(errors::Error{.errorCode = timerResult.error()});
     }
-    fetchClient->uvTimerHandle.emplace(std::move(timerResult.value()));
-    std::expected<safe::CurlMultiHandle, std::error_code> multiResult =
+    fetchClient->uvTimerHandle = std::move(timerResult.value());
+    std::expected<safe::Owned<safe::CurlMultiHandle>, std::error_code> multiResult =
         safe::CurlMultiHandle::create({});
     if (!multiResult.has_value()) {
         return std::unexpected(errors::Error{.errorCode = multiResult.error()});
     }
-    fetchClient->curlMultiHandle.emplace(std::move(multiResult.value()));
-    CURLM* nativeMulti = fetchClient->curlMultiHandle.value().get();
-    void* multiUserData = fetchClient->curlMultiHandle.value().getUserDataPointer();
+    fetchClient->curlMultiHandle = std::move(multiResult.value());
+    CURLM* nativeMulti = fetchClient->curlMultiHandle->nativeHandle;
+    void* multiUserData = &fetchClient->curlMultiHandle->userData;
     CURLMcode curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_SOCKETDATA, multiUserData);
     if (curlMCode == CURLM_OK) {
         curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_TIMERDATA, multiUserData);
@@ -635,71 +626,35 @@ std::expected<std::unique_ptr<FetchClient>, errors::Error> FetchClient::create(
         return std::unexpected(errors::code(curlMCode, safe::curlMErrorCategory()));
     }
     fetchClient->jsExecutePendingJobs = std::move(jsExecutePendingJobs);
-    safe::UvAsyncHandle::getUserData(fetchClient->uvAsyncHandle.value().get()) =
-        std::move(asyncData);
-    safe::UvTimerHandle::getUserData(fetchClient->uvTimerHandle.value().get()) =
-        std::move(timerData);
+    fetchClient->uvAsyncHandle->userData = std::move(asyncData);
+    fetchClient->uvTimerHandle->userData = std::move(timerData);
     *static_cast<safe::Any*>(multiUserData) = std::move(multiData);
-    return fetchClient;
-}
-
-FetchClient* FetchClient::get() const noexcept {
-    return const_cast<FetchClient*>(this);
-}
-
-safe::Borrowed<FetchClient> FetchClient::borrow() noexcept {
-    return safe::Borrowed<FetchClient>(std::source_location::current(), borrowers, this);
+    return ownedFetchClient;
 }
 
 FetchClient::~FetchClient() {
-    std::ignore = close();
-    if (!borrowers.empty()) {
-        safe::print(std::cerr,
-            std::to_array<safe::PrintArg>({"FetchClient destroyed with outstanding borrowers\n"}));
-        safe::printStackTrace(std::cerr, 1, 30);
-        std::terminate();
-    }
+    shutdown();
 }
 
-errors::Error FetchClient::close() noexcept {
+void FetchClient::shutdown() noexcept {
     if (this_thread::get_id() != ownerThreadID) {
         std::terminate();
     }
     if (closed) {
-        return {};
+        return;
     }
     closed = true;
-    errors::Error firstError = pendingError;
-    for (std::pair<const uint64_t, FetchState>& entry : fetchStateMap) {
-        const errors::Error error = entry.second.close();
-        if (!firstError.hasValue()) {
-            firstError = pendingError;
-            if (!firstError.hasValue()) {
-                firstError = error;
-            }
-        }
-        if (error.hasValue()) {
-            // Failed detach retains ownership. Keep the service and callback targets
-            // intact for a cleanup retry, and prevent further application work.
-            closed = false;
-            if (!pendingError.hasValue()) {
-                pendingError = firstError;
-            }
-            return firstError;
-        }
+    for (std::pair<const uint64_t, safe::Owned<FetchState>>& entry : fetchStateMap) {
+        entry.second->shutdown();
     }
     fetchStateMap.clear();
     curlMultiHandle.reset();
-    if (!firstError.hasValue()) {
-        firstError = pendingError;
-    }
     // Multi cleanup can invoke socket callbacks; release their dependencies last.
     uvPollHandleMap.clear();
     uvTimerHandle.reset();
     uvAsyncHandle.reset();
     quickJSContext.reset();
     uvLoop.reset();
-    return firstError;
 }
 
 bool FetchClient::triggerPromiseSettlement() {
@@ -709,13 +664,13 @@ bool FetchClient::triggerPromiseSettlement() {
     if (closed) {
         return false;
     }
-    if (!uvAsyncHandle.has_value()) {
+    if (!uvAsyncHandle) {
         std::terminate();
     }
-    uv_ref(reinterpret_cast<uv_handle_t*>(uvAsyncHandle.value().get()));
-    const int status = uv_async_send(uvAsyncHandle.value().get());
+    uv_ref(reinterpret_cast<uv_handle_t*>(&uvAsyncHandle->nativeHandle));
+    const int status = uv_async_send(&uvAsyncHandle->nativeHandle);
     if (status != 0) {
-        uv_unref(reinterpret_cast<uv_handle_t*>(uvAsyncHandle.value().get()));
+        uv_unref(reinterpret_cast<uv_handle_t*>(&uvAsyncHandle->nativeHandle));
         if (!pendingError.hasValue()) {
             pendingError = errors::code(status, safe::uvErrorCategory());
         }
@@ -742,13 +697,14 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         if (opaque == nullptr) {
             return JS_EXCEPTION;
         }
-        fetchClient =
-            static_cast<const safe::Any*>(opaque)->cast<safe::Borrowed<FetchClient>>().get();
+        const safe::Borrowed<FetchClient>& borrowedFetchClient =
+            static_cast<const safe::Any*>(opaque)->cast<safe::Borrowed<FetchClient>>();
+        fetchClient = borrowedFetchClient.get();
         if (this_thread::get_id() != fetchClient->ownerThreadID) {
             std::terminate();
         }
         if (fetchClient->closed || fetchClient->pendingError.hasValue() ||
-            jsContext != fetchClient->quickJSContext.get()) {
+            jsContext != fetchClient->quickJSContext->nativeHandle) {
             return JS_ThrowInternalError(jsContext,
                 "FetchClient.send: wrong context, closed, or native failure");
         }
@@ -777,22 +733,23 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         }
         fetchClient->fetchStateIDCounter++;
         fetchStateID = fetchClient->fetchStateIDCounter;
-        fetchClient->fetchStateMap.try_emplace(fetchStateID);
-        FetchState& fetchState = fetchClient->fetchStateMap.at(fetchStateID);
+        fetchClient->fetchStateMap.try_emplace(fetchStateID,
+            safe::Owned<FetchState>(std::make_unique<FetchState>()));
+        FetchState& fetchState = *fetchClient->fetchStateMap.at(fetchStateID);
         fetchState.fetchStateID = fetchStateID;
         fetchState.request = fetchRequest.value();
         safe::Any userData;
-        const std::error_code errorCode = userData.assign(fetchState.borrow());
+        const std::error_code errorCode = userData.assign(&fetchState);
         if (errorCode) {
             throw std::bad_alloc();
         }
-        std::expected<safe::CurlEasyHandle, std::error_code> easyResult =
+        std::expected<safe::Owned<safe::CurlEasyHandle>, std::error_code> easyResult =
             safe::CurlEasyHandle::create(std::move(userData));
         if (!easyResult.has_value()) {
             throw std::runtime_error(easyResult.error().message());
         }
-        fetchState.curlEasyHandle.emplace(std::move(easyResult.value()));
-        CURL* curlEasyHandle = fetchState.curlEasyHandle.value().get();
+        fetchState.curlEasyHandle = std::move(easyResult.value());
+        CURL* curlEasyHandle = fetchState.curlEasyHandle->nativeHandle;
         bool hasContentType = false;
         for (const std::pair<std::string, std::string>& header : fetchState.request.headers) {
             std::string lowerName = header.first;
@@ -880,7 +837,7 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             throw std::runtime_error(curl_easy_strerror(curlCode));
         }
         curlCode = curl_easy_setopt(curlEasyHandle, CURLOPT_HEADERDATA,
-            fetchState.curlEasyHandle.value().getUserDataPointer());
+            &fetchState.curlEasyHandle->userData);
         if (curlCode != CURLE_OK) {
             throw std::runtime_error(curl_easy_strerror(curlCode));
         }
@@ -890,7 +847,7 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             throw std::runtime_error(curl_easy_strerror(curlCode));
         }
         curlCode = curl_easy_setopt(curlEasyHandle, CURLOPT_WRITEDATA,
-            fetchState.curlEasyHandle.value().getUserDataPointer());
+            &fetchState.curlEasyHandle->userData);
         if (curlCode != CURLE_OK) {
             throw std::runtime_error(curl_easy_strerror(curlCode));
         }
@@ -921,28 +878,36 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             throw std::runtime_error(curl_easy_strerror(methodStatus));
         }
         std::array<JSValue, 2> resolvingFunctions = {JS_UNDEFINED, JS_UNDEFINED};
-        safe::QuickJSValue ready(safe::QuickJSContext::borrow(jsContext),
-            JS_NewPromiseCapability(jsContext, resolvingFunctions.data()));
+        safe::QuickJSValue ready(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+            JS_NewPromiseCapability(jsContext, resolvingFunctions.data())
+        );
         if (JS_IsException(ready.get())) {
             fetchClient->fetchStateMap.erase(fetchStateID);
             return JS_EXCEPTION;
         }
         fetchState.responseReadyPromise = safe::QuickJSPromise{
             .promise = std::move(ready),
-            .resolveFunction = safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
-                resolvingFunctions.at(0)),
-            .rejectFunction = safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
-                resolvingFunctions.at(1)),
+            .resolveFunction = safe::QuickJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                resolvingFunctions.at(0)
+            ),
+            .rejectFunction = safe::QuickJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                resolvingFunctions.at(1)
+            ),
         };
-        safe::QuickJSValue response(safe::QuickJSContext::borrow(jsContext),
-            JS_NewObjectClass(jsContext, fetchResponseClassID));
+        safe::QuickJSValue response(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+            JS_NewObjectClass(jsContext, fetchResponseClassID)
+        );
         if (JS_IsException(response.get())) {
             fetchClient->fetchStateMap.erase(fetchStateID);
             return JS_EXCEPTION;
         }
         std::unique_ptr<safe::Any> responseData = std::make_unique<safe::Any>();
         const std::error_code responseError = responseData->assign(FetchResponse{
-            .fetchClient = fetchClient->borrow(),
+            .fetchClient = borrowedFetchClient.borrow(),
             .fetchStateID = fetchStateID,
         });
         if (responseError) {
@@ -959,11 +924,11 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             fetchClient->fetchStateMap.erase(fetchStateID);
             return JS_EXCEPTION;
         }
-        if (!fetchClient->curlMultiHandle.has_value()) {
+        if (!fetchClient->curlMultiHandle) {
             std::terminate();
         }
         const std::error_code attachError =
-            fetchState.curlEasyHandle.value().attach(fetchClient->curlMultiHandle.value().borrow());
+            fetchState.curlEasyHandle->attach(fetchClient->curlMultiHandle.borrow());
         if (attachError) {
             fetchClient->fetchStateMap.erase(fetchStateID);
             return JS_ThrowInternalError(jsContext, "curl attach: %s",
@@ -972,36 +937,18 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         fetchState.responseCurlTransferStatus = CurlTransferStatus::Running;
         return response.release();
     } catch (const std::bad_alloc&) {
-        if (fetchClient != nullptr && fetchClient->fetchStateMap.contains(fetchStateID)) {
-            const errors::Error closeError = fetchClient->fetchStateMap.at(fetchStateID).close();
-            if (!fetchClient->pendingError.hasValue() && closeError.hasValue()) {
-                fetchClient->pendingError = closeError;
-            }
-            if (!closeError.hasValue()) {
-                fetchClient->fetchStateMap.erase(fetchStateID);
-            }
+        if (fetchClient != nullptr) {
+            fetchClient->fetchStateMap.erase(fetchStateID);
         }
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
-        if (fetchClient != nullptr && fetchClient->fetchStateMap.contains(fetchStateID)) {
-            const errors::Error closeError = fetchClient->fetchStateMap.at(fetchStateID).close();
-            if (!fetchClient->pendingError.hasValue() && closeError.hasValue()) {
-                fetchClient->pendingError = closeError;
-            }
-            if (!closeError.hasValue()) {
-                fetchClient->fetchStateMap.erase(fetchStateID);
-            }
+        if (fetchClient != nullptr) {
+            fetchClient->fetchStateMap.erase(fetchStateID);
         }
         return JS_ThrowInternalError(jsContext, "FetchClient.send: %s", exception.what());
     } catch (...) {
-        if (fetchClient != nullptr && fetchClient->fetchStateMap.contains(fetchStateID)) {
-            const errors::Error closeError = fetchClient->fetchStateMap.at(fetchStateID).close();
-            if (!fetchClient->pendingError.hasValue() && closeError.hasValue()) {
-                fetchClient->pendingError = closeError;
-            }
-            if (!closeError.hasValue()) {
-                fetchClient->fetchStateMap.erase(fetchStateID);
-            }
+        if (fetchClient != nullptr) {
+            fetchClient->fetchStateMap.erase(fetchStateID);
         }
         return JS_ThrowInternalError(jsContext, "FetchClient.send: unexpected native failure");
     }
@@ -1018,12 +965,12 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
         return false;
     }
 
-    if (!curlMultiHandle.has_value()) {
+    if (!curlMultiHandle) {
         std::terminate();
     }
     // Tell curl to read and write socket data.
     int runningHandles = 0;
-    const CURLMcode curlMCode = curl_multi_socket_action(curlMultiHandle.value().get(), socket,
+    const CURLMcode curlMCode = curl_multi_socket_action(curlMultiHandle->nativeHandle, socket,
         eventBitmask, &runningHandles);
     if (curlMCode != CURLM_OK) {
         if (!pendingError.hasValue()) {
@@ -1042,7 +989,7 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
     // Mark the fetchStates that have completed.
     while (true) {
         int msgsInQueue = 0;
-        const CURLMsg* curlMsg = curl_multi_info_read(curlMultiHandle.value().get(), &msgsInQueue);
+        const CURLMsg* curlMsg = curl_multi_info_read(curlMultiHandle->nativeHandle, &msgsInQueue);
         if (curlMsg == nullptr) {
             break;
         }
@@ -1057,10 +1004,9 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
         }
         // CURLINFO_PRIVATE's char** output carries our original Any address,
         // not character storage. Recover the pointer under that C API contract.
-        FetchState& fetchState =
-            *reinterpret_cast<safe::Any*>(privateData)->cast<safe::Borrowed<FetchState>>().get();
+        FetchState& fetchState = *reinterpret_cast<safe::Any*>(privateData)->cast<FetchState*>();
         if (!fetchStateMap.contains(fetchState.fetchStateID) ||
-            &fetchStateMap.at(fetchState.fetchStateID) != &fetchState) {
+            fetchStateMap.at(fetchState.fetchStateID).get() != &fetchState) {
             std::terminate();
         }
         fetchState.responseCurlTransferStatus = CurlTransferStatus::Completed;
@@ -1080,18 +1026,20 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
     if (uvAsyncHandle == nullptr || uvAsyncHandle->data == nullptr) {
         std::terminate();
     }
-    FetchClient& fetchClient =
-        *safe::UvAsyncHandle::getUserData(uvAsyncHandle).cast<safe::Borrowed<FetchClient>>().get();
+    FetchClient& fetchClient = *static_cast<safe::Any*>(uvAsyncHandle->data)
+                                    ->cast<safe::UvAsyncHandle*>()
+                                    ->userData.cast<safe::Borrowed<FetchClient>>();
     uv_unref(reinterpret_cast<uv_handle_t*>(uvAsyncHandle));
     // Another callback may have recorded an error earlier in this iteration.
     if (fetchClient.pendingError.hasValue()) {
         return;
     }
     try {
-        JSContext* jsContext = fetchClient.quickJSContext.get();
+        JSContext* jsContext = fetchClient.quickJSContext->nativeHandle;
         std::vector<uint64_t> entries;
         entries.reserve(fetchClient.fetchStateMap.size());
-        for (const std::pair<const uint64_t, FetchState>& entry : fetchClient.fetchStateMap) {
+        for (const std::pair<const uint64_t, safe::Owned<FetchState>>& entry :
+            fetchClient.fetchStateMap) {
             entries.push_back(entry.first);
         }
         // Job checkpoints can erase other responses. IDs are never reused.
@@ -1102,7 +1050,7 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
             if (!fetchClient.fetchStateMap.contains(fetchStateID)) {
                 continue;
             }
-            FetchState& fetchState = fetchClient.fetchStateMap.at(fetchStateID);
+            FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchStateID);
 
             // If fetchState was abandoned (the QuickJS GC finalizer sets this
             // flag), it means the user forgot to call fetchResponse.close() and is
@@ -1113,13 +1061,7 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
                     std::move(fetchState.responseReadyPromise);
                 std::optional<safe::QuickJSPromise> responseReadPromise =
                     std::move(fetchState.responseReadPromise);
-                const errors::Error error = fetchState.close();
-                if (error.hasValue()) {
-                    if (!fetchClient.pendingError.hasValue()) {
-                        fetchClient.pendingError = error;
-                    }
-                    return; // Retain state storage until native cleanup succeeds.
-                }
+                fetchState.shutdown();
                 fetchClient.fetchStateMap.erase(fetchStateID);
                 const JSPromiseStateEnum responseReadyPromiseState =
                     JS_PromiseState(jsContext, responseReadyPromise.promise.get());
@@ -1234,22 +1176,15 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
             // bodyBufferLimit, unpause curl.
             if (fetchState.responseCurlTransferStatus == CurlTransferStatus::Paused &&
                 fetchState.responseBufferSize < bodyBufferLimit / 2) {
-                if (!fetchState.curlEasyHandle.has_value()) {
+                if (!fetchState.curlEasyHandle) {
                     std::terminate();
                 }
                 fetchState.responseCurlTransferStatus = CurlTransferStatus::Running;
                 const CURLcode curlCode =
-                    curl_easy_pause(fetchState.curlEasyHandle.value().get(), CURLPAUSE_CONT);
+                    curl_easy_pause(fetchState.curlEasyHandle->nativeHandle, CURLPAUSE_CONT);
                 if (curlCode != CURLE_OK) {
                     fetchState.error = errors::message(curl_easy_strerror(curlCode));
                     fetchState.responseCurlTransferStatus = CurlTransferStatus::Completed;
-                    const std::error_code errorCode = fetchState.curlEasyHandle.value().close();
-                    if (errorCode) {
-                        if (!fetchClient.pendingError.hasValue()) {
-                            fetchClient.pendingError.errorCode = errorCode;
-                        }
-                        return;
-                    }
                     fetchState.curlEasyHandle.reset();
                 }
                 const bool ok = fetchClient.driveCurlTransfers(CURL_SOCKET_TIMEOUT, 0);
@@ -1259,11 +1194,15 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
             }
 
             // Convert the chunk into a JS Uint8Array.
-            const safe::QuickJSValue uint8Array(safe::QuickJSContext::borrow(jsContext),
-                JS_NewUint8ArrayCopy(jsContext, chunk.data(), chunk.size()));
+            const safe::QuickJSValue uint8Array(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                JS_NewUint8ArrayCopy(jsContext, chunk.data(), chunk.size())
+            );
             if (JS_IsException(uint8Array.get())) {
-                const safe::QuickJSValue error(safe::QuickJSContext::borrow(jsContext),
-                    JS_GetException(jsContext));
+                const safe::QuickJSValue error(
+                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                    JS_GetException(jsContext)
+                );
                 JSValue errorValue = error.get();
                 const JSValue result = JS_Call(jsContext, responseReadPromise.rejectFunction.get(),
                     JS_UNDEFINED, 1, &errorValue);
@@ -1308,8 +1247,9 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
     if (clientp == nullptr) {
         std::terminate();
     }
-    FetchClient& fetchClient =
-        *static_cast<const safe::Any*>(clientp)->cast<safe::Borrowed<FetchClient>>().get();
+    const safe::Borrowed<FetchClient>& borrowedFetchClient =
+        static_cast<const safe::Any*>(clientp)->cast<safe::Borrowed<FetchClient>>();
+    FetchClient& fetchClient = *borrowedFetchClient;
     try {
         // Stop watching this socket and close its poll handle.
         if (what == CURL_POLL_REMOVE) {
@@ -1322,7 +1262,7 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
         if (!fetchClient.uvPollHandleMap.contains(socket)) {
             safe::Any userData;
             const std::error_code errorCode = userData.assign(PollData{
-                .fetchClient = fetchClient.borrow(),
+                .fetchClient = borrowedFetchClient.borrow(),
                 .socket = socket,
             });
             if (errorCode) {
@@ -1331,7 +1271,7 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
                 }
                 return -1;
             }
-            std::expected<safe::UvPollHandle, std::error_code> pollResult =
+            std::expected<safe::Owned<safe::UvPollHandle>, std::error_code> pollResult =
                 safe::UvPollHandle::create(fetchClient.uvLoop.borrow(), socket,
                     std::move(userData));
             if (!pollResult.has_value()) {
@@ -1342,7 +1282,7 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
             }
             fetchClient.uvPollHandleMap.try_emplace(socket, std::move(pollResult.value()));
         }
-        uv_poll_t& uvPollHandle = *fetchClient.uvPollHandleMap.at(socket).get();
+        uv_poll_t& uvPollHandle = fetchClient.uvPollHandleMap.at(socket)->nativeHandle;
 
         // Stop watching this socket, retaining its poll handle.
         if (what == CURL_POLL_NONE) {
@@ -1362,9 +1302,10 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
             if (uvPollHandle == nullptr || uvPollHandle->data == nullptr) {
                 std::terminate();
             }
-            const PollData& pollData =
-                safe::UvPollHandle::getUserData(uvPollHandle).cast<PollData>();
-            FetchClient& fetchClient = *pollData.fetchClient.get();
+            const PollData& pollData = static_cast<safe::Any*>(uvPollHandle->data)
+                                           ->cast<safe::UvPollHandle*>()
+                                           ->userData.cast<PollData>();
+            FetchClient& fetchClient = *pollData.fetchClient;
             const curl_socket_t socket = pollData.socket;
             try {
                 unsigned int eventBitmask = 0;
@@ -1431,15 +1372,15 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
         std::terminate();
     }
     const FetchClient& fetchClient =
-        *static_cast<const safe::Any*>(clientp)->cast<safe::Borrowed<FetchClient>>().get();
-    if (!fetchClient.uvTimerHandle.has_value()) {
+        *static_cast<const safe::Any*>(clientp)->cast<safe::Borrowed<FetchClient>>();
+    if (!fetchClient.uvTimerHandle) {
         std::terminate();
     }
     try {
 
         // Cancel the scheduled call to driveCurlTransfers().
         if (timeout_ms < 0) {
-            const int status = uv_timer_stop(fetchClient.uvTimerHandle.value().get());
+            const int status = uv_timer_stop(&fetchClient.uvTimerHandle->nativeHandle);
             if (status != 0) {
                 if (!fetchClient.pendingError.hasValue()) {
                     fetchClient.pendingError = errors::code(status, safe::uvErrorCategory());
@@ -1450,7 +1391,7 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
         }
 
         // Refresh libuv's cached time so the delay starts from now.
-        uv_update_time(fetchClient.uvLoop.get());
+        uv_update_time(&fetchClient.uvLoop->nativeHandle);
 
         // libuv calls uvTimerCallback when the timer expires, which calls
         // driveCurlTransfers().
@@ -1458,9 +1399,9 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
             if (uvTimerHandle == nullptr || uvTimerHandle->data == nullptr) {
                 std::terminate();
             }
-            FetchClient& fetchClient = *safe::UvTimerHandle::getUserData(uvTimerHandle)
-                                            .cast<safe::Borrowed<FetchClient>>()
-                                            .get();
+            FetchClient& fetchClient = *static_cast<safe::Any*>(uvTimerHandle->data)
+                                            ->cast<safe::UvTimerHandle*>()
+                                            ->userData.cast<safe::Borrowed<FetchClient>>();
             try {
                 const bool ok = fetchClient.driveCurlTransfers(CURL_SOCKET_TIMEOUT, 0);
                 if (!ok) {
@@ -1474,7 +1415,7 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
         };
 
         // Schedule driveCurlTransfers() to run after this delay.
-        const int status = uv_timer_start(fetchClient.uvTimerHandle.value().get(), uvTimerCallback,
+        const int status = uv_timer_start(&fetchClient.uvTimerHandle->nativeHandle, uvTimerCallback,
             static_cast<uint64_t>(timeout_ms), 0);
         if (status != 0) {
             if (!fetchClient.pendingError.hasValue()) {
@@ -1510,11 +1451,11 @@ FetchResponse::fromThisValue(JSContext& jsContext, JSValueConst thisValue) {
         return std::nullopt;
     }
     FetchResponse& fetchResponse = static_cast<safe::Any*>(opaque)->cast<FetchResponse>();
-    if (this_thread::get_id() != fetchResponse.fetchClient.get()->ownerThreadID) {
+    if (this_thread::get_id() != fetchResponse.fetchClient->ownerThreadID) {
         std::terminate();
     }
     // JS can catch a native failure before control returns to the host.
-    if (fetchResponse.fetchClient.get()->pendingError.hasValue()) {
+    if (fetchResponse.fetchClient->pendingError.hasValue()) {
         JS_ThrowInternalError(&jsContext, "FetchResponse: native failure");
         return std::nullopt;
     }
@@ -1530,7 +1471,7 @@ JSValue FetchResponse::read(JSContext* jsContext, JSValueConst thisValue, int /*
             return JS_EXCEPTION;
         }
         const FetchResponse& fetchResponse = fetchResponseResult.value().get();
-        FetchClient& fetchClient = *fetchResponse.fetchClient.get();
+        FetchClient& fetchClient = *fetchResponse.fetchClient;
         if (fetchResponse.fetchStateID == 0) {
             return JS_ThrowTypeError(jsContext, "FetchResponse.read: response is closed");
         }
@@ -1538,7 +1479,7 @@ JSValue FetchResponse::read(JSContext* jsContext, JSValueConst thisValue, int /*
             return JS_ThrowInternalError(jsContext,
                 "FetchResponse.read: response state is missing");
         }
-        FetchState& fetchState = fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
+        FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
         const JSPromiseStateEnum responseReadyPromiseState =
             JS_PromiseState(jsContext, fetchState.responseReadyPromise.promise.get());
         if (responseReadyPromiseState != JS_PROMISE_FULFILLED &&
@@ -1550,17 +1491,23 @@ JSValue FetchResponse::read(JSContext* jsContext, JSValueConst thisValue, int /*
                 "FetchResponse.read: another read is already pending");
         }
         std::array resolvingFunctions = {JS_UNDEFINED, JS_UNDEFINED};
-        safe::QuickJSValue promise(safe::QuickJSContext::borrow(jsContext),
-            JS_NewPromiseCapability(jsContext, resolvingFunctions.data()));
+        safe::QuickJSValue promise(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+            JS_NewPromiseCapability(jsContext, resolvingFunctions.data())
+        );
         if (JS_IsException(promise.get())) {
             return JS_EXCEPTION;
         }
         fetchState.responseReadPromise = safe::QuickJSPromise{
             .promise = std::move(promise),
-            .resolveFunction = safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
-                resolvingFunctions.at(0)),
-            .rejectFunction = safe::QuickJSValue(safe::QuickJSContext::borrow(jsContext),
-                resolvingFunctions.at(1)),
+            .resolveFunction = safe::QuickJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                resolvingFunctions.at(0)
+            ),
+            .rejectFunction = safe::QuickJSValue(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
+                resolvingFunctions.at(1)
+            ),
         };
         const bool ok = fetchClient.triggerPromiseSettlement();
         if (!ok) {
@@ -1585,7 +1532,7 @@ JSValue FetchResponse::close(JSContext* jsContext, JSValueConst thisValue, int /
             return JS_EXCEPTION;
         }
         FetchResponse& fetchResponse = fetchResponseResult.value().get();
-        FetchClient& fetchClient = *fetchResponse.fetchClient.get();
+        FetchClient& fetchClient = *fetchResponse.fetchClient;
         const uint64_t fetchStateID = std::exchange(fetchResponse.fetchStateID, 0);
         if (fetchStateID == 0) {
             return JS_UNDEFINED;
@@ -1593,20 +1540,14 @@ JSValue FetchResponse::close(JSContext* jsContext, JSValueConst thisValue, int /
         if (!fetchClient.fetchStateMap.contains(fetchStateID)) {
             return JS_UNDEFINED;
         }
-        FetchState& fetchState = fetchClient.fetchStateMap.at(fetchStateID);
+        FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchStateID);
         // Move the responseReadyPromise and responseReadPromise out of the
-        // fetchState before calling close() on it.
+        // fetchState before shutting it down.
         const safe::QuickJSPromise responseReadyPromise =
             std::move(fetchState.responseReadyPromise);
         std::optional<safe::QuickJSPromise> responseReadPromise =
             std::move(fetchState.responseReadPromise);
-        const errors::Error error = fetchState.close();
-        if (error.hasValue()) {
-            if (!fetchClient.pendingError.hasValue()) {
-                fetchClient.pendingError = error;
-            }
-            return JS_ThrowInternalError(jsContext, "FetchResponse.close: native cleanup failed");
-        }
+        fetchState.shutdown();
         fetchClient.fetchStateMap.erase(fetchStateID);
         if (fetchClient.pendingError.hasValue()) {
             return JS_ThrowInternalError(jsContext, "FetchResponse.close: native failure");
@@ -1655,7 +1596,7 @@ JSValue FetchResponse::getStatus(JSContext* jsContext, JSValueConst thisValue, i
             return JS_EXCEPTION;
         }
         const FetchResponse& fetchResponse = fetchResponseResult.value().get();
-        FetchClient& fetchClient = *fetchResponse.fetchClient.get();
+        FetchClient& fetchClient = *fetchResponse.fetchClient;
         if (fetchResponse.fetchStateID == 0) {
             return JS_ThrowTypeError(jsContext, "FetchResponse.getStatus: response is closed");
         }
@@ -1663,7 +1604,7 @@ JSValue FetchResponse::getStatus(JSContext* jsContext, JSValueConst thisValue, i
             return JS_ThrowInternalError(jsContext,
                 "FetchResponse.getStatus: response state is missing");
         }
-        const FetchState& fetchState = fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
+        const FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
         const JSPromiseStateEnum responseReadyPromiseState =
             JS_PromiseState(jsContext, fetchState.responseReadyPromise.promise.get());
         if (responseReadyPromiseState != JS_PROMISE_FULFILLED &&
@@ -1689,7 +1630,7 @@ JSValue FetchResponse::getHeaders(JSContext* jsContext, JSValueConst thisValue, 
             return JS_EXCEPTION;
         }
         const FetchResponse& fetchResponse = fetchResponseResult.value().get();
-        const FetchClient& fetchClient = *fetchResponse.fetchClient.get();
+        const FetchClient& fetchClient = *fetchResponse.fetchClient;
         if (fetchResponse.fetchStateID == 0) {
             return JS_ThrowTypeError(jsContext, "FetchResponse.getHeaders: response is closed");
         }
@@ -1697,7 +1638,7 @@ JSValue FetchResponse::getHeaders(JSContext* jsContext, JSValueConst thisValue, 
             return JS_ThrowInternalError(jsContext,
                 "FetchResponse.getHeaders: response state is missing");
         }
-        const FetchState& fetchState = fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
+        const FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
         const JSPromiseStateEnum responseReadyPromiseState =
             JS_PromiseState(jsContext, fetchState.responseReadyPromise.promise.get());
         if (responseReadyPromiseState != JS_PROMISE_FULFILLED &&
@@ -1731,7 +1672,7 @@ JSValue FetchResponse::getURL(JSContext* jsContext, JSValueConst thisValue, int 
             return JS_EXCEPTION;
         }
         const FetchResponse& fetchResponse = fetchResponseResult.value().get();
-        const FetchClient& fetchClient = *fetchResponse.fetchClient.get();
+        const FetchClient& fetchClient = *fetchResponse.fetchClient;
         if (fetchResponse.fetchStateID == 0) {
             return JS_ThrowTypeError(jsContext, "FetchResponse.getURL: response is closed");
         }
@@ -1739,7 +1680,7 @@ JSValue FetchResponse::getURL(JSContext* jsContext, JSValueConst thisValue, int 
             return JS_ThrowInternalError(jsContext,
                 "FetchResponse.getURL: response state is missing");
         }
-        const FetchState& fetchState = fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
+        const FetchState& fetchState = *fetchClient.fetchStateMap.at(fetchResponse.fetchStateID);
         const JSPromiseStateEnum responseReadyPromiseState =
             JS_PromiseState(jsContext, fetchState.responseReadyPromise.promise.get());
         if (responseReadyPromiseState != JS_PROMISE_FULFILLED &&
@@ -1757,7 +1698,9 @@ JSValue FetchResponse::getURL(JSContext* jsContext, JSValueConst thisValue, int 
     }
 }
 
-JSModuleDef* createFetchImplModule(JSContext& jsContext, FetchClient& fetchClient) {
+JSModuleDef* createFetchImplModule(JSContext& jsContext,
+    safe::Borrowed<FetchClient> borrowedFetchClient) {
+    FetchClient const& fetchClient = *borrowedFetchClient;
     try {
         if (this_thread::get_id() != fetchClient.ownerThreadID) {
             std::terminate();
@@ -1834,7 +1777,7 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, FetchClient& fetchClien
                         }
                         fetchClient = fetchResponse.fetchClient.get();
                         // Context destruction can run this finalizer after client
-                        // close(). The cleared map proves no work remains; do not
+                        // shutdown(). The cleared map proves no work remains; do not
                         // touch the loop, async handle, or mailbox in that case.
                         if (!fetchClient->fetchStateMap.contains(fetchResponse.fetchStateID)) {
                             return;
@@ -1848,7 +1791,7 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, FetchClient& fetchClien
                         // not erase a FetchState currently being accessed
                         // by uvAsyncCallback(), and do not settle promises
                         // from inside a QuickJS finalizer.
-                        fetchClient->fetchStateMap.at(fetchResponse.fetchStateID).abandoned = true;
+                        fetchClient->fetchStateMap.at(fetchResponse.fetchStateID)->abandoned = true;
                         std::ignore = fetchClient->triggerPromiseSettlement();
                     } catch (...) {
                         if (fetchClient == nullptr) {
@@ -1868,13 +1811,15 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, FetchClient& fetchClien
             JS_ThrowOutOfMemory(&jsContext);
             return nullptr;
         }
-        safe::QuickJSValue client(safe::QuickJSContext::borrow(&jsContext),
-            JS_NewObjectClass(&jsContext, clientClassID));
+        safe::QuickJSValue client(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+            JS_NewObjectClass(&jsContext, clientClassID)
+        );
         if (JS_IsException(client.get())) {
             return nullptr;
         }
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(fetchClient.borrow());
+        const std::error_code errorCode = userData->assign(borrowedFetchClient.borrow());
         if (errorCode) {
             JS_ThrowOutOfMemory(&jsContext);
             return nullptr;
@@ -1889,8 +1834,10 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, FetchClient& fetchClien
                                         send, JS_PROP_ENUMERABLE) < 0) {
             return nullptr;
         }
-        safe::QuickJSValue prototype(safe::QuickJSContext::borrow(&jsContext),
-            JS_NewObject(&jsContext));
+        safe::QuickJSValue prototype(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(&jsContext)),
+            JS_NewObject(&jsContext)
+        );
         if (JS_IsException(prototype.get())) {
             return nullptr;
         }

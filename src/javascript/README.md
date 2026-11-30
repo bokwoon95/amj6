@@ -52,8 +52,10 @@ path mappings and `global.d.ts` do not implement either operation. There is not
 currently an application-level JS invocation host/loader in this library.
 
 Keep the backend independent of Qt. The intended host has one backend thread
-owning `safe::QuickJSRuntime`, its `safe::QuickJSContext` objects, and a
-`safe::UvLoop`. Pass context/loop borrows into native service creation.
+owning `safe::Owned<safe::QuickJSRuntime>`, its `safe::Owned<safe::QuickJSContext>`
+objects, and a `safe::Owned<safe::UvLoop>`. Pass context/loop borrows into native
+service creation. Resource pointers expose native handles through `nativeHandle`;
+use `&uvLoop->nativeHandle` for libuv and `quickJSContext->nativeHandle` for QuickJS.
 The GUI thread communicates through owned native messages and a queue awakened
 with `uv_async_send()`. Never pass JS values or GUI objects across that boundary.
 Drain queued messages on wakeup: libuv notifications can coalesce. Keep the
@@ -108,16 +110,20 @@ methods itself. Registering a borrowed dependency does not extend its
 lifetime; keep the native object alive through JS finalization.
 
 Console, timeout, crypto, and fetch use tracked borrowed bindings stored in
-JS-owned `safe::Any` carriers. Services implement their own borrower lists and
-must have stable addresses. `ConsoleSink` owns the native callback and has no
-asynchronous work to close; keep it alive until JS teardown finishes.
+JS-owned `safe::Any` carriers. `safe::Owned<Service>` supplies their stable
+allocations and borrower tracking; service types have no borrower lists or borrow()
+methods. Pass tracked borrows to module registration and service-dependent callbacks.
+`ConsoleSink` stores the native callback and has no asynchronous work to close;
+keep its owner alive until JS teardown finishes.
 
-All contexts used by these modules must come from `safe::QuickJSContext`.
-QuickJS runtime/context opaque slots are reserved by the wrappers. Native
-callbacks use static `QuickJSContext::borrow(jsContext)` to construct tracked
-`QuickJSValue` objects. `getUserData(nativePointer)` provides separate application
-storage; do not overwrite the native opaque slot. JS-owned service carriers must
-not contain context borrows: their finalization may require closing that context.
+All contexts must come from the `safe::QuickJSContext::create()` factory, which
+returns an owned resource. QuickJS runtime/context opaque slots are reserved for
+generic owner recovery bindings. Native callbacks use
+`safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext))` to
+construct tracked `QuickJSValue` objects; resources do not provide borrow() methods.
+Application storage is `quickJSContext->userData`; never overwrite the native
+opaque slot. JS-owned service carriers must not contain context borrows: their
+finalization may require resetting that context's owner.
 
 ## Cleanup contract
 
@@ -132,13 +138,13 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    `Timeout::shutdown()` closes its `uv_timer_t` handles and releases timer
    callbacks. `Crypto::shutdown()` releases JS callbacks and detaches worker
    jobs; already-running hashing may continue without accessing JS.
-   `FetchClient::close()` cancels curl transfers, releases retained JS values,
+   `FetchClient::shutdown()` cancels curl transfers, releases retained JS values,
    and starts closing its libuv socket watchers, curl deadline timer, and delivery
    `uv_async_t` handle. Successful shutdown also releases service-level context
-   and loop borrows. Inspect returned errors without overwriting an existing
-   `pendingError`; failed curl detachment retains registrations and targets for
-   cleanup retry. Cleanup must be idempotent and must not execute JS or disturb
-   pending JS exceptions.
+   and loop borrows. Preserve an existing `pendingError` during cleanup. Failure
+   of consuming native cleanup is fatal; it does not transfer an error back to
+   the generic owner. Service shutdown must be idempotent and must
+   not execute JS or disturb pending JS exceptions.
 3. **Finish native asynchronous cleanup.** Keep driving the `uv_loop_t` with
    `uv_run(..., UV_RUN_ONCE)` even when `pendingError` is set, so `uv_close()`
    callbacks can free handle storage and outstanding digest workers can deliver
@@ -148,20 +154,19 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    finishes. Libuv registration payloads retain service borrows until their close
    callbacks run. Detached digest requests retain loop borrows until native-only
    completion cleanup. Do not execute application JS during this drain.
-4. **Destroy QuickJS.** Release remaining host-owned JS values, call
-   `QuickJSContext::close()` for every context, then `QuickJSRuntime::close()`.
+4. **Destroy QuickJS.** Release remaining host-owned JS values, reset every
+   `Owned<QuickJSContext>`, then the `Owned<QuickJSRuntime>`.
    No external context/runtime borrowers may remain. Native objects borrowed by
    JS carriers must still exist because
    JS finalizers can run during this step.
 5. **Destroy the native C++ objects.** For example, reset the host's
-   `unique_ptr<Timeout>`, `unique_ptr<Crypto>`, and
-   `unique_ptr<FetchClient>`. They have already been cleaned up: their destructors
+   `Owned<Timeout>`, `Owned<Crypto>`, and `Owned<FetchClient>`.
+   They have already been shut down: their destructors
    must not access the freed `JSContext*` or `JSRuntime*`, including through repeated
-   cleanup calls (`close()` for fetch, `shutdown()` for timeout and crypto).
-6. **Close the libuv loop.** Call `UvLoop::close()` and check the result.
-   Outstanding loop borrows are a fatal contract violation; `UV_EBUSY` means
-   native cleanup is incomplete. Do not destroy loop storage before closure
-   succeeds.
+   cleanup calls (`shutdown()` for fetch, timeout, and crypto).
+6. **Close the libuv loop.** Reset its `Owned<UvLoop>`. This returns void.
+   Outstanding loop borrows or `UV_EBUSY` indicate incomplete native cleanup and
+   terminate with diagnostics; the owner never ignores a failed native close.
 
 Ordinary cancellation and host teardown are different. During ordinary operation,
 canceling a fetch must settle pending header/read Promises. During host teardown,
@@ -184,7 +189,7 @@ bodies, preferably in `finally`; merely releasing a reader lock is not cancellat
 JS finalization is fallback cleanup, not the host's explicit cleanup mechanism. Finalizers
 mark state for deferred cleanup: delivery allocations can trigger GC, so a finalizer
 must not synchronously erase state being used by delivery or execute JS to settle
-Promises. After client close(), finalizers find an empty state map and must not schedule
+Promises. After client shutdown(), finalizers find an empty state map and must not schedule
 further delivery.
 
 The client shares connections across operations, not numeric request IDs with JS.
@@ -212,23 +217,25 @@ is imposed. An invocation host must run libuv to drive fetch, timers, and digest
 
 ## Curl cleanup contract
 
-`FetchState::curlEasyHandle` owns a `safe::CurlEasyHandle` and
-`FetchClient::curlMultiHandle` owns a `safe::CurlMultiHandle`. Easy wrappers track
-multi association. Direct curl calls still configure options, drive transfers,
+`FetchState::curlEasyHandle` is a `safe::Owned<safe::CurlEasyHandle>` and
+`FetchClient::curlMultiHandle` is a `safe::Owned<safe::CurlMultiHandle>`. The state
+map holds `safe::Owned<FetchState>` entries. Easy resources track multi association. Direct curl calls still configure options, drive transfers,
 and read results; do not manually add/remove/clean up wrapped handles.
 
-An easy registration owns `Any` containing `Borrowed<FetchState>`, shared by
-header/body callback data and `CURLOPT_PRIVATE`. Completion uses
+An easy registration contains `Any` holding a non-owning `FetchState*`, shared by
+header/body callback data and `CURLOPT_PRIVATE`. The enclosing state owns the easy
+registration and closes it before releasing any callback-dependent storage, so
+this internal back-pointer is not a self-borrow cycle. Completion uses
 `CURLINFO_PRIVATE` with its historical `char**` output convention to recover the
 state and its ID. Multi registration userdata borrows the client. Libuv payloads
 borrow the client and, for polls, retain the socket value too.
 
-`FetchState::close()` and `FetchClient::close()` are idempotent, nonthrowing,
-and return `errors::Error`. Failed detachment preserves registration ownership
-and target storage for retry. Do not erase a state until native cleanup succeeds.
-A client cleanup failure records a pending error and leaves its dependencies
-intact; application JS must not resume. Destruction with unresolved native
-registrations or borrowers terminates rather than permitting dangling callbacks.
+`FetchState::shutdown()` and `FetchClient::shutdown()` are idempotent, nonthrowing,
+and return void. Owned native resources use consuming, void, nonthrowing cleanup;
+failed native detachment/cleanup
+terminates rather than permitting dangling callbacks. Do not resume application
+JS after a pending native error. Resetting a service owner before registrations
+and JS carriers release their tracked borrows also terminates.
 
 Response close and deferred abandoned-state cleanup move Promise functions into
 locals before closing the state, then reject them with AbortError if no native

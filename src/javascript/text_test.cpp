@@ -1,5 +1,6 @@
 #include "javascript.hpp"
 #include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
 
 #include <gtest/gtest.h>
 #include <quickjs.h>
@@ -19,19 +20,19 @@ namespace {
 
 class TextTest : public testing::Test {
 protected:
-    std::optional<safe::QuickJSRuntime> quickJSRuntime = {};
-    std::optional<safe::QuickJSContext> quickJSContext = {};
+    safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
+    safe::Owned<safe::QuickJSContext> quickJSContext = {};
     std::string textSource = "";
 
     void SetUp() override {
-        std::expected<safe::QuickJSRuntime, std::error_code> runtimeResult =
+        std::expected<safe::Owned<safe::QuickJSRuntime>, std::error_code> runtimeResult =
             safe::QuickJSRuntime::create();
         ASSERT_TRUE(runtimeResult.has_value());
-        quickJSRuntime.emplace(std::move(runtimeResult.value()));
-        std::expected<safe::QuickJSContext, std::error_code> contextResult =
-            safe::QuickJSContext::create(quickJSRuntime.value().borrow());
+        quickJSRuntime = std::move(runtimeResult.value());
+        std::expected<safe::Owned<safe::QuickJSContext>, std::error_code> contextResult =
+            safe::QuickJSContext::create(quickJSRuntime.borrow());
         ASSERT_TRUE(contextResult.has_value());
-        quickJSContext.emplace(std::move(contextResult.value()));
+        quickJSContext = std::move(contextResult.value());
 
         std::ifstream sourceFile(AMJ_TEXT_SOURCE_PATH, std::ios::binary);
         ASSERT_TRUE(sourceFile.is_open()) << "Could not open " << AMJ_TEXT_SOURCE_PATH;
@@ -46,14 +47,14 @@ protected:
     }
 
     testing::AssertionResult run(const std::string& assertions) {
-        if (!quickJSRuntime.has_value() || !quickJSContext.has_value()) {
+        if (!quickJSRuntime || !quickJSContext) {
             return testing::AssertionFailure() << "QuickJS fixture is not initialized";
         }
-        JSRuntime* jsRuntime = quickJSRuntime.value().get();
-        JSContext* jsContext = quickJSContext.value().get();
+        JSRuntime* jsRuntime = quickJSRuntime->nativeHandle;
+        JSContext* jsContext = quickJSContext->nativeHandle;
         // Same-module assertions access the real exports without a module loader.
         const std::string source = textSource + "\n" + assertions;
-        const safe::QuickJSValue result(safe::QuickJSContext::borrow(jsContext),
+        const safe::QuickJSValue result(quickJSContext.borrow(),
             JS_Eval(jsContext, source.c_str(), source.size(), AMJ_TEXT_SOURCE_PATH,
                 JS_EVAL_TYPE_MODULE));
         JSContext* exceptionContext = jsContext;
@@ -89,25 +90,30 @@ protected:
                 exceptionValue = JS_PromiseResult(jsContext, result.get());
             }
         }
-        const safe::QuickJSValue exception(safe::QuickJSContext::borrow(exceptionContext),
-            exceptionValue);
+        const safe::QuickJSValue exception(
+            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
+            exceptionValue
+        );
         const std::optional<std::string> message = jsstring(exceptionContext, exception.get());
         std::string diagnostic = "JavaScript test failed";
         if (message.has_value()) {
             diagnostic += ": " + message.value();
         } else {
             const safe::QuickJSValue conversionException(
-                safe::QuickJSContext::borrow(exceptionContext), JS_GetException(exceptionContext)
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
+                JS_GetException(exceptionContext)
             );
         }
         if (JS_IsObject(exception.get())) {
-            const safe::QuickJSValue stack(safe::QuickJSContext::borrow(exceptionContext),
-                JS_GetPropertyStr(exceptionContext, exception.get(), "stack"));
+            const safe::QuickJSValue stack(
+                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
+                JS_GetPropertyStr(exceptionContext, exception.get(), "stack")
+            );
             if (JS_IsException(stack.get())) {
-                const safe::QuickJSValue stackException(
-                    safe::QuickJSContext::borrow(exceptionContext),
-                    JS_GetException(exceptionContext)
-                );
+                const safe::QuickJSValue stackException(safe::Owned<safe::QuickJSContext>::borrow(
+                                                            JS_GetContextOpaque(exceptionContext)
+                                                        ),
+                    JS_GetException(exceptionContext));
             } else if (JS_IsString(stack.get())) {
                 const std::optional<std::string> stackText =
                     jsstring(exceptionContext, stack.get());
@@ -115,7 +121,9 @@ protected:
                     diagnostic += "\n" + stackText.value();
                 } else {
                     const safe::QuickJSValue conversionException(
-                        safe::QuickJSContext::borrow(exceptionContext),
+                        safe::Owned<safe::QuickJSContext>::borrow(
+                            JS_GetContextOpaque(exceptionContext)
+                        ),
                         JS_GetException(exceptionContext)
                     );
                 }

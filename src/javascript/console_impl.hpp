@@ -26,17 +26,6 @@ struct ConsoleData {
 
 struct ConsoleSink {
     std::function<void(ConsoleData)> callback = {};
-    safe::Borrower borrowers = {};
-
-    ConsoleSink() = default;
-    ~ConsoleSink();
-    ConsoleSink(const ConsoleSink&) = delete;
-    ConsoleSink& operator=(const ConsoleSink&) = delete;
-    ConsoleSink(ConsoleSink&&) = delete;
-    ConsoleSink& operator=(ConsoleSink&&) = delete;
-
-    [[nodiscard]] ConsoleSink* get() const noexcept;
-    [[nodiscard]] safe::Borrowed<ConsoleSink> borrow() noexcept;
 };
 
 // JS arguments: level (log/debug/info/warn/error) and already-formatted text.
@@ -61,6 +50,7 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst thisValue, int argc, JSV
 //
 // Call once per context before loading consumers. Returns an engine-managed
 // module, or nullptr with a pending exception. No globals are installed.
-JSModuleDef* createConsoleImplModule(JSContext* jsContext, ConsoleSink& consoleSink);
+JSModuleDef* createConsoleImplModule(JSContext* jsContext,
+    safe::Borrowed<ConsoleSink> borrowedConsoleSink);
 
 } // namespace amj::javascript
