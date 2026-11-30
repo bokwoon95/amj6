@@ -197,7 +197,6 @@ struct FetchResponse {
 // Registers amj:fetch_impl, exporting fetchClient with send(fetchRequest).
 // Borrows fetchClient even on failure. Call once per context before fetch.js.
 // Returns a context-owned module, or nullptr with a pending exception.
-JSModuleDef* createFetchImplModule(JSContext& jsContext,
-    safe::Borrowed<FetchClient> borrowedFetchClient);
+JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchClient> fetchClient);
 
 } // namespace amj::javascript

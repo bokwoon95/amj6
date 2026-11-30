@@ -59,7 +59,7 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         if (!digestWork.crypto) {
             return; // Shutdown detached this request; no JS dependencies remain.
         }
-        Crypto* crypto = digestWork.crypto.get();
+        const safe::Borrowed<Crypto>& crypto = digestWork.crypto;
         if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
@@ -141,24 +141,19 @@ Crypto::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
             ),
         });
     }
-    safe::Owned<Crypto> ownedCrypto(std::make_unique<Crypto>());
-    Crypto* crypto = ownedCrypto.get();
+    safe::Owned<Crypto> crypto(std::make_unique<Crypto>());
     crypto->ownerThreadID = this_thread::get_id();
     crypto->quickJSContext = std::move(quickJSContext);
     crypto->uvLoop = std::move(uvLoop);
     crypto->jsExecutePendingJobs = std::move(jsExecutePendingJobs);
-    return ownedCrypto;
+    return crypto;
 }
 
 Crypto::~Crypto() {
-    try {
-        shutdown();
-    } catch (...) {
-        std::terminate();
-    }
+    shutdown();
 }
 
-void Crypto::shutdown() {
+void Crypto::shutdown() noexcept {
     if (ownerThreadID != std::thread::id()) {
         if (this_thread::get_id() != ownerThreadID) {
             std::terminate();
@@ -168,13 +163,13 @@ void Crypto::shutdown() {
         return; // Safe even after the context/runtime have been destroyed.
     }
     shuttingDown = true;
-    std::map<uv_work_t*, safe::QuickJSValue> detached;
-    detached.swap(pendingDigests);
-    for (const std::pair<uv_work_t* const, safe::QuickJSValue>& entry : detached) {
+    // Detach service borrows before releasing JS values. Do not construct a
+    // temporary map here: even an empty map can allocate on some platforms.
+    for (const std::pair<uv_work_t* const, safe::QuickJSValue>& entry : pendingDigests) {
         DigestWork& digestWork = static_cast<safe::Any*>(entry.first->data)->cast<DigestWork>();
         digestWork.crypto.reset();
     }
-    detached.clear();
+    pendingDigests.clear();
     quickJSContext.reset();
     uvLoop.reset();
 }
@@ -263,13 +258,12 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
 }
 
 JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
-    JSValueConst* argv, safe::Borrowed<Crypto> borrowedCrypto) {
-    Crypto& crypto = *borrowedCrypto;
+    JSValueConst* argv, safe::Borrowed<Crypto> crypto) {
     try {
-        if (this_thread::get_id() != crypto.ownerThreadID) {
+        if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
-        if (crypto.shuttingDown || jsContext != crypto.quickJSContext->nativeHandle) {
+        if (crypto->shuttingDown || jsContext != crypto->quickJSContext->nativeHandle) {
             return JS_ThrowInternalError(jsContext,
                 "cryptoDigest: wrong context or service is shut down");
         }
@@ -325,8 +319,8 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
             // Snapshot the validated slice before returning or invoking any JS.
             std::copy_n(bytes + byteOffset, byteLength, digestWork.input.data());
         }
-        digestWork.crypto = borrowedCrypto.borrow();
-        digestWork.uvLoop = crypto.uvLoop.borrow();
+        digestWork.crypto = crypto.borrow();
+        digestWork.uvLoop = crypto->uvLoop.borrow();
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
         const std::error_code errorCode = userData->assign(std::move(digestWork));
         if (errorCode) {
@@ -337,7 +331,7 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
             safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
             JS_DupValue(jsContext, argv[2])
         );
-        crypto.pendingDigests.insert_or_assign(&submittedWork->uvWork, std::move(completion));
+        crypto->pendingDigests.insert_or_assign(&submittedWork->uvWork, std::move(completion));
         const auto doDigest = [](uv_work_t* uvWork) noexcept {
             if (uvWork == nullptr || uvWork->data == nullptr) {
                 std::terminate();
@@ -352,10 +346,10 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
             }
         };
         submittedWork->uvWork.data = userData.get();
-        const int status = uv_queue_work(&crypto.uvLoop->nativeHandle, &submittedWork->uvWork,
+        const int status = uv_queue_work(&crypto->uvLoop->nativeHandle, &submittedWork->uvWork,
             doDigest, digestDidFinish);
         if (status != 0) {
-            crypto.pendingDigests.erase(&submittedWork->uvWork);
+            crypto->pendingDigests.erase(&submittedWork->uvWork);
             return JS_ThrowInternalError(jsContext, "cryptoDigest: uv_queue_work: %s",
                 uv_strerror(status));
         }
@@ -372,13 +366,12 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
     }
 }
 
-JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> borrowedCrypto) {
-    Crypto const& crypto = *borrowedCrypto;
+JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> crypto) {
     try {
-        if (this_thread::get_id() != crypto.ownerThreadID) {
+        if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
-        if (crypto.shuttingDown || jsContext != crypto.quickJSContext->nativeHandle) {
+        if (crypto->shuttingDown || jsContext != crypto->quickJSContext->nativeHandle) {
             JS_ThrowInternalError(jsContext,
                 "createCryptoImplModule: wrong context or service is shut down");
             return nullptr;
@@ -409,7 +402,7 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
             return nullptr;
         }
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(borrowedCrypto.borrow());
+        const std::error_code errorCode = userData->assign(crypto.borrow());
         if (errorCode) {
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
@@ -447,9 +440,9 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
                     if (cryptoData == nullptr) {
                         return JS_EXCEPTION;
                     }
-                    const safe::Borrowed<Crypto>& borrowedCrypto =
+                    const safe::Borrowed<Crypto>& crypto =
                         static_cast<const safe::Any*>(cryptoData)->cast<safe::Borrowed<Crypto>>();
-                    return cryptoDigest(jsContext, thisValue, argc, argv, borrowedCrypto.borrow());
+                    return cryptoDigest(jsContext, thisValue, argc, argv, crypto.borrow());
                 };
                 JSValueConst functionData = modulePrivateValue.get();
                 safe::QuickJSValue digestFunction(

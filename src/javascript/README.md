@@ -151,9 +151,11 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    native-only completion cleanup. Close the host's `uv_async_t` command receiver
    and other persistent handles too; otherwise the loop remains alive and draining
    cannot finish. Storage must remain valid until the last callback using it
-   finishes. Libuv registration payloads retain service borrows until their close
-   callbacks run. Detached digest requests retain loop borrows until native-only
-   completion cleanup. Do not execute application JS during this drain.
+   finishes. Closing libuv registrations releases application payloads and service
+   borrows immediately. Only native storage, self-recovery metadata, and loop borrows
+   survive until the close callbacks. Executing callbacks retain a local tracked
+   service borrow until they return. Detached digest requests retain loop borrows
+   until native-only completion cleanup. Do not execute application JS during this drain.
 4. **Destroy QuickJS.** Release remaining host-owned JS values, reset every
    `Owned<QuickJSContext>`, then the `Owned<QuickJSRuntime>`.
    No external context/runtime borrowers may remain. Native objects borrowed by
@@ -234,8 +236,9 @@ borrow the client and, for polls, retain the socket value too.
 and return void. Owned native resources use consuming, void, nonthrowing cleanup;
 failed native detachment/cleanup
 terminates rather than permitting dangling callbacks. Do not resume application
-JS after a pending native error. Resetting a service owner before registrations
-and JS carriers release their tracked borrows also terminates.
+JS after a pending native error. Owned::reset() first calls the nonthrowing
+shutdown() hook, releasing internal registration borrows. Independently retained
+JS carriers and active callback borrows must still be gone before owner destruction.
 
 Response close and deferred abandoned-state cleanup move Promise functions into
 locals before closing the state, then reject them with AbortError if no native
@@ -243,11 +246,15 @@ error is pending. Client teardown instead releases promises without invoking JS.
 Close every easy registration before multi cleanup, and keep watchers/timer and
 callback targets alive until multi cleanup returns. Prefer an original callback
 `pendingError` over curl's generic callback-failure code. Drain deferred libuv
-closures before service destruction, including after failed client creation.
+closures before loop destruction, including after failed client creation. The
+pending native close callbacks do not access a destroyed service.
 
-Client creation prepares callback payloads but installs service borrows only
-after all fallible setup succeeds. Failed construction can therefore defer
-native closure without leaving a borrow of the destroyed client.
+Client creation can install callback payloads directly using throwing Any(value)
+construction. On any later error or exception, Owned::reset() runs shutdown()
+before checking borrowers. Curl cleanup releases its callback borrows synchronously;
+UV close schedules closure and clears application payloads immediately. This breaks
+internal registration cycles without dropping tracking for external users. Factory
+rollback therefore needs no staged asyncData/timerData/multiData publication step.
 
 On paused-transfer resume failure, close only the easy registration, not the
 whole state: retained promises, buffered bytes, and the operation error still

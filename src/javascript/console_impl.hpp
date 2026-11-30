@@ -50,7 +50,6 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst thisValue, int argc, JSV
 //
 // Call once per context before loading consumers. Returns an engine-managed
 // module, or nullptr with a pending exception. No globals are installed.
-JSModuleDef* createConsoleImplModule(JSContext* jsContext,
-    safe::Borrowed<ConsoleSink> borrowedConsoleSink);
+JSModuleDef* createConsoleImplModule(JSContext* jsContext, safe::Borrowed<ConsoleSink> consoleSink);
 
 } // namespace amj::javascript

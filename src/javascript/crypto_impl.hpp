@@ -60,7 +60,7 @@ struct Crypto {
     // Requires the owner thread; first call requires a live context/runtime.
     // Later calls are safe after QuickJS destruction. Does not run JS or alter
     // pending exceptions. Permanently rejects new digest requests.
-    void shutdown();
+    void shutdown() noexcept;
 };
 
 // Fills an integer typed array synchronously using uv_random(), without a loop.
@@ -73,12 +73,12 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst thisValue, int 
 // Completion receives (error, result), with null error on success and null result
 // on failure. Returns undefined, or JS_EXCEPTION if submission fails.
 JSValue cryptoDigest(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    safe::Borrowed<Crypto> borrowedCrypto);
+    safe::Borrowed<Crypto> crypto);
 
 // Registers amj:crypto_impl. Call once per context before loading crypto.js.
 // Borrows crypto, including on failure; never deletes it. The host shuts it down
 // before freeing the context and keeps it alive through runtime destruction.
 // Returns a context-owned module, or nullptr with a pending exception.
-JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> borrowedCrypto);
+JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> crypto);
 
 } // namespace amj::javascript

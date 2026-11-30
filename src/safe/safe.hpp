@@ -60,6 +60,14 @@ class Any {
 public:
     Any() noexcept = default;
 
+    template <typename T>
+    explicit Any(T value) : state(std::make_unique<TypedState<T>>(std::move(value))) {
+        static_assert(std::is_nothrow_move_constructible_v<T>,
+            "Any payloads must be nothrow move-constructible");
+        static_assert(std::is_nothrow_destructible_v<T>,
+            "Any payloads must be nothrow destructible");
+    }
+
     ~Any() = default;
     Any(const Any&) = delete;
     Any& operator=(const Any&) = delete;
@@ -126,13 +134,10 @@ private:
     struct State {
         virtual ~State() = default;
     };
-
     template <typename T> struct TypedState : State {
         TypedState(T value) noexcept : value(std::move(value)) {}
-
         T value = {};
     };
-
     std::unique_ptr<State> state = nullptr;
 };
 
@@ -164,8 +169,11 @@ public:
         previous->next = next;
         next->previous = previous;
     }
+
     Borrower(const Borrower&) = delete;
+
     Borrower& operator=(const Borrower&) = delete;
+
     Borrower(Borrower&& other) noexcept : sourceLocation(other.sourceLocation) {
         if (other.next == &other) {
             previous = this;
@@ -179,6 +187,7 @@ public:
             other.next = &other;
         }
     }
+
     Borrower& operator=(Borrower&& other) noexcept {
         if (this == &other) {
             return *this;
@@ -241,10 +250,14 @@ public:
         : borrower(sourceLocation, previous), resource(resource) {}
 
     ~Borrowed() = default;
+
     Borrowed(const Borrowed&) = delete;
+
     Borrowed& operator=(const Borrowed&) = delete;
+
     Borrowed(Borrowed&& other) noexcept
         : borrower(std::move(other.borrower)), resource(other.resource) {}
+
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
@@ -300,8 +313,9 @@ private:
 
 // Owns a stable object and a separate stable native-recovery binding. Resource::close(Resource*)
 // may consume the allocation synchronously or defer its destruction; it must not throw.
-// Types without that customization are deleted normally. Adopt before initializing
-// native resources so allocation failures cannot bypass their cleanup protocol.
+// Types without that customization are deleted normally. An optional void shutdown()
+// noexcept hook first stops registrations and releases internal borrows without
+// destroying the object. It must be idempotent and safe after partial initialization.
 template <typename T> class Owned {
 public:
     // Non-owning native recovery metadata. Only retain its pointer in bindings
@@ -324,7 +338,12 @@ public:
             }
         } catch (...) {
             // This constructor has not completed, so ~Owned will not run.
-            // Custom resources still need their consuming cleanup on failure.
+            // Custom resources still need shutdown and consuming cleanup on failure.
+            if constexpr (requires(T& resourceValue) { resourceValue.shutdown(); }) {
+                static_assert(noexcept(this->resource->shutdown()));
+                static_assert(std::is_void_v<decltype(this->resource->shutdown())>);
+                this->resource->shutdown();
+            }
             if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
                 static_assert(noexcept(T::close(this->resource.get())));
                 static_assert(std::is_void_v<decltype(T::close(this->resource.get()))>);
@@ -358,6 +377,18 @@ public:
         if (resource == nullptr) {
             return;
         }
+        if (binding->closing) {
+            print(std::cerr,
+                std::to_array<PrintArg>({sourceLocation, ": reentrant owned resource reset\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        binding->closing = true;
+        if constexpr (requires(T& resourceValue) { resourceValue.shutdown(); }) {
+            static_assert(noexcept(resource->shutdown()));
+            static_assert(std::is_void_v<decltype(resource->shutdown())>);
+            resource->shutdown();
+        }
         if (!binding->borrowers.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": released owned resource with outstanding borrowers:\n"}));
@@ -368,7 +399,6 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        binding->closing = true;
         if constexpr (requires(T* resourcePointer) { T::close(resourcePointer); }) {
             static_assert(noexcept(T::close(resource.get())));
             static_assert(std::is_void_v<decltype(T::close(resource.get()))>);
@@ -401,9 +431,9 @@ public:
 
     [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (resource == nullptr) {
+        if (resource == nullptr || binding->closing) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
-                                 ": owned handle is empty or moved-from\n"}));
+                                 ": owned handle is empty, closing, or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }

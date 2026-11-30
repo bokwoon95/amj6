@@ -14,9 +14,11 @@ use them through `Owned`, not as standalone native-resource owners.
   null or allowing an unchecked dereference. `operator bool()` tests presence.
 - `Owned::borrow()` and `Borrowed::borrow()` create another tracked registration.
   A borrow does not extend ownership. Destroying or resetting it unlinks it.
-- `Owned::reset()` returns void. It checks outstanding borrowers before releasing
-  the resource; violations print borrow creation locations and terminate. The
-  destructor and move-assignment use this same path. There is no public release().
+- `Owned::reset()` returns void. It first invokes an optional nonthrowing shutdown()
+  hook to stop registrations and release internal borrows, then checks remaining
+  borrowers before releasing the resource. Violations print borrow creation
+  locations and terminate. The destructor and move-assignment use this same path.
+  There is no public release().
 - The owner can be reused after reset by move-assigning another owner into it.
   Closing one allocation does not affect a replacement allocation's borrows.
 - Native API access is explicit: `uvLoop->nativeHandle` is an embedded `uv_loop_t`,
@@ -44,15 +46,24 @@ Do not retain a derived pointer/view after the borrow that justified it ends.
 ## Consuming resource cleanup
 
 Types needing special cleanup implement `static void close(Resource*) noexcept`.
-Owned transfers the allocation to that operation only after validating borrowers.
+An optional `void shutdown() noexcept` hook runs before borrower validation, while
+allocation storage is still intact. It must be idempotent, safe after partial setup,
+and must stop registrations without destroying the object. New owner-issued borrows
+and reentrant reset are rejected while shutdown runs. External borrowers still cause
+termination after shutdown; the hook never grants permission to free a borrowed object.
+
+Owned transfers the allocation to close() only after validating remaining borrowers.
 The operation must destroy it synchronously, schedule its eventual destruction,
 or diagnose an unrecoverable cleanup-contract violation and terminate. It never
 returns ownership or an error to Owned. Types without this customization are
 simply deleted normally. Custom cleanup also runs if adopting a resource fails
 while allocating the owner's tracking metadata.
 
-UV close callbacks delete the entire resource allocation. The resource retains
-its application userData and loop borrow until that callback runs. The owner is
+UV close callbacks delete the entire resource allocation. After scheduling closure
+and stopping ordinary callbacks, close() immediately clears application userData.
+The native storage, selfPtr, and loop borrow remain until the close callback runs.
+Active callbacks take their own local service borrow before closing registrations;
+no reference to a cleared application payload may be used afterward. The owner is
 already empty after reset; drain libuv before resetting the loop owner. A busy
 loop or failed curl cleanup is fatal, not a silently ignored error. Explicit
 curl attach/detach operations still report operational errors to callers.
@@ -62,12 +73,15 @@ Timeout::shutdown(), and Crypto::shutdown() release native registrations and JS
 references. Run these while QuickJS is alive, drain deferred callbacks, and let
 JS carriers finalize before resetting the service owners. Their registrations
 must not be mistaken for self-pointer metadata: they hold real tracked borrows.
+During partial-construction rollback, automatic shutdown synchronously releases
+internal registration borrows before the owner validates external borrowers.
 
 ## Any and callback metadata
 
 - Any owns its concrete payload, including move-only structs and Borrowed values.
-  assign() preserves the old payload on allocation failure and returns an error
-  that must be checked. Its exception policy is unchanged. Clear with `any = Any()`.
+  `Any(value)` constructs a payload and lets allocation exceptions propagate.
+  Existing assign() remains nonthrowing, preserves the old payload on allocation
+  failure, and returns an error that must be checked. Clear with `any = Any()`.
 - cast<T>() checks the concrete payload type with RTTI. Empty storage and type
   mismatches terminate. It does not verify a raw pointer's lifetime.
 - An Any containing a raw pointer owns only the pointer value, not its pointee.

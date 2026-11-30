@@ -67,11 +67,10 @@ void UvLoop::close(UvLoop* uvLoop) noexcept {
 std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borrowed<UvLoop> uvLoop,
     Any userData) noexcept {
     try {
-        Owned<UvTimerHandle> ownedUvTimerHandle(std::make_unique<UvTimerHandle>());
-        UvTimerHandle* uvTimerHandle = ownedUvTimerHandle.get();
+        Owned<UvTimerHandle> uvTimerHandle(std::make_unique<UvTimerHandle>());
         uvTimerHandle->uvLoop = std::move(uvLoop);
         uvTimerHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvTimerHandle->selfPtr.assign(uvTimerHandle);
+        const std::error_code errorCode = uvTimerHandle->selfPtr.assign(uvTimerHandle.get());
         if (errorCode) {
             return std::unexpected(errorCode);
         }
@@ -82,7 +81,7 @@ std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borro
         }
         uvTimerHandle->nativeHandle.data = &uvTimerHandle->selfPtr;
         uvTimerHandle->initialized = true;
-        return ownedUvTimerHandle;
+        return uvTimerHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
@@ -97,16 +96,18 @@ void UvTimerHandle::close(UvTimerHandle* uvTimerHandle) noexcept {
         [](uv_handle_t* uvHandle) noexcept {
             delete static_cast<Any*>(uvHandle->data)->cast<UvTimerHandle*>();
         });
+    // uv_close stops ordinary callbacks and defers deletion. Application payload
+    // borrows end now; only selfPtr, native storage, and the loop borrow survive.
+    uvTimerHandle->userData = Any();
 }
 
 std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowed<UvLoop> uvLoop,
     uv_os_sock_t socket, Any userData) noexcept {
     try {
-        Owned<UvPollHandle> ownedUvPollHandle(std::make_unique<UvPollHandle>());
-        UvPollHandle* uvPollHandle = ownedUvPollHandle.get();
+        Owned<UvPollHandle> uvPollHandle(std::make_unique<UvPollHandle>());
         uvPollHandle->uvLoop = std::move(uvLoop);
         uvPollHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvPollHandle->selfPtr.assign(uvPollHandle);
+        const std::error_code errorCode = uvPollHandle->selfPtr.assign(uvPollHandle.get());
         if (errorCode) {
             return std::unexpected(errorCode);
         }
@@ -117,7 +118,7 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
         }
         uvPollHandle->nativeHandle.data = &uvPollHandle->selfPtr;
         uvPollHandle->initialized = true;
-        return ownedUvPollHandle;
+        return uvPollHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
@@ -132,16 +133,17 @@ void UvPollHandle::close(UvPollHandle* uvPollHandle) noexcept {
         [](uv_handle_t* uvHandle) noexcept {
             delete static_cast<Any*>(uvHandle->data)->cast<UvPollHandle*>();
         });
+    // No ordinary poll callback can start after closure has been scheduled.
+    uvPollHandle->userData = Any();
 }
 
 std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borrowed<UvLoop> uvLoop,
     uv_async_cb uvAsyncCallback, Any userData) noexcept {
     try {
-        Owned<UvAsyncHandle> ownedUvAsyncHandle(std::make_unique<UvAsyncHandle>());
-        UvAsyncHandle* uvAsyncHandle = ownedUvAsyncHandle.get();
+        Owned<UvAsyncHandle> uvAsyncHandle(std::make_unique<UvAsyncHandle>());
         uvAsyncHandle->uvLoop = std::move(uvLoop);
         uvAsyncHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvAsyncHandle->selfPtr.assign(uvAsyncHandle);
+        const std::error_code errorCode = uvAsyncHandle->selfPtr.assign(uvAsyncHandle.get());
         if (errorCode) {
             return std::unexpected(errorCode);
         }
@@ -152,7 +154,7 @@ std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borro
         }
         uvAsyncHandle->nativeHandle.data = &uvAsyncHandle->selfPtr;
         uvAsyncHandle->initialized = true;
-        return ownedUvAsyncHandle;
+        return uvAsyncHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
@@ -167,6 +169,8 @@ void UvAsyncHandle::close(UvAsyncHandle* uvAsyncHandle) noexcept {
         [](uv_handle_t* uvHandle) noexcept {
             delete static_cast<Any*>(uvHandle->data)->cast<UvAsyncHandle*>();
         });
+    // The close callback only uses selfPtr, not the application payload.
+    uvAsyncHandle->userData = Any();
 }
 
 } // namespace amj::safe

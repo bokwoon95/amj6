@@ -56,9 +56,8 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         if (consoleDataPointer == nullptr) {
             return JS_EXCEPTION;
         }
-        const ConsoleSink* consoleSink = static_cast<const safe::Any*>(consoleDataPointer)
-                                             ->cast<safe::Borrowed<ConsoleSink>>()
-                                             .get();
+        const safe::Borrowed<ConsoleSink>& consoleSink =
+            static_cast<const safe::Any*>(consoleDataPointer)->cast<safe::Borrowed<ConsoleSink>>();
         consoleSink->callback(consoleData);
         return JS_UNDEFINED;
     } catch (const std::bad_alloc&) {
@@ -71,10 +70,9 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst /* thisValue */, int arg
 }
 
 JSModuleDef* createConsoleImplModule(JSContext* jsContext,
-    safe::Borrowed<ConsoleSink> borrowedConsoleSink) {
-    ConsoleSink const& consoleSink = *borrowedConsoleSink;
+    safe::Borrowed<ConsoleSink> consoleSink) {
     try {
-        if (!consoleSink.callback) {
+        if (!consoleSink->callback) {
             JS_ThrowTypeError(jsContext, "createConsoleImplModule requires a consoleSink callback");
             return nullptr;
         }
@@ -107,7 +105,7 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
             return nullptr;
         }
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(borrowedConsoleSink.borrow());
+        const std::error_code errorCode = userData->assign(consoleSink.borrow());
         if (errorCode) {
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;

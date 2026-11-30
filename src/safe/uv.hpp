@@ -27,8 +27,11 @@ struct UvLoop {
 
 // Native data points to selfPtr, an Any containing a non-owning pointer to this
 // resource. Only recover it inside legitimate libuv callbacks. close() consumes
-// the allocation and deletes it in the native close callback, retaining userData
-// and the loop borrow until then. Never overwrite nativeHandle.data or uv_close
+// the allocation and deletes it in the native close callback. Application userData
+// is cleared synchronously after uv_close stops ordinary callbacks; the native
+// storage, selfPtr, and loop borrow remain until deletion. Active callbacks must
+// retain their own tracked service borrows before closing a handle, and must not
+// access its userData afterward. Never overwrite nativeHandle.data or uv_close
 // the handle outside this ownership protocol. All operations require the loop's
 // owner thread. Native resources must be created/owned through these factories.
 struct UvTimerHandle {
