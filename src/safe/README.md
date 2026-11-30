@@ -64,14 +64,20 @@ and stopping ordinary callbacks, close() immediately clears application userData
 The native storage, selfPtr, and loop borrow remain until the close callback runs.
 Active callbacks take their own local service borrow before closing registrations;
 no reference to a cleared application payload may be used afterward. The owner is
-already empty after reset; drain libuv before resetting the loop owner. A busy
-loop or failed curl cleanup is fatal, not a silently ignored error. Explicit
+already empty after reset. `UvLoop::shutdown()` automatically drains these
+closures and detached digest completions before owner borrower validation,
+including during exception unwinding. All services must first be stopped: open
+handles or work still attached to JS are diagnosed rather than running application
+callbacks during teardown. Raw/foreign requests must be completed by their host
+before this drain; the loop is reserved for wrapper-managed handles and accounted
+native work. A busy loop or failed curl cleanup is fatal, not silently ignored. Explicit
 curl attach/detach operations still report operational errors to callers.
 
 Service shutdown is separate from owner destruction. FetchClient::shutdown(),
 Timeout::shutdown(), and Crypto::shutdown() release native registrations and JS
 references. Run these while QuickJS is alive, drain deferred callbacks, and let
-JS carriers finalize before resetting the service owners. Their registrations
+JS carriers finalize before resetting the service owners. `javascript::Runtime`
+encapsulates this entire order for host-owned runtimes, including partial setup. Their registrations
 must not be mistaken for self-pointer metadata: they hold real tracked borrows.
 During partial-construction rollback, automatic shutdown synchronously releases
 internal registration borrows before the owner validates external borrowers.

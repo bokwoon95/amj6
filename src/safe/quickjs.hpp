@@ -5,6 +5,7 @@
 #include <quickjs.h>
 
 #include <expected>
+#include <memory>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -77,6 +78,11 @@ public:
     }
 
     void reset() noexcept;
+
+    // Attach to a fresh carrier whose class finalizer deletes Any*. On failure,
+    // userData is freed locally; on success, the finalizer owns it. The native
+    // attachment and ownership transfer form one nonthrowing operation.
+    [[nodiscard]] int attachOpaque(std::unique_ptr<Any> userData) const noexcept;
 
 private:
     Borrowed<QuickJSContext> quickJSContext = {};

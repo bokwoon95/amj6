@@ -13,9 +13,11 @@
 #include <source_location>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace amj::safe {
+namespace this_thread = std::this_thread;
 
 namespace {
 class UvErrorCategory final : public std::error_category {
@@ -39,18 +41,64 @@ const std::error_category& uvErrorCategory() noexcept {
 std::expected<Owned<UvLoop>, std::error_code> UvLoop::create() noexcept {
     try {
         Owned<UvLoop> uvLoop(std::make_unique<UvLoop>());
-        const int status = uv_loop_init(&uvLoop->nativeHandle);
+        const int status = uvLoop->initialize();
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
-        uvLoop->initialized = true;
         return uvLoop;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
 }
 
+int UvLoop::initialize() noexcept {
+    // Native acquisition and recording its cleanup obligation are inseparable.
+    const int status = uv_loop_init(&nativeHandle);
+    if (status == 0) {
+        ownerThreadID = this_thread::get_id();
+        initialized = true;
+    }
+    return status;
+}
+
+void UvLoop::shutdown() noexcept {
+    if (!initialized || shuttingDown) {
+        return;
+    }
+    if (this_thread::get_id() != ownerThreadID) {
+        std::terminate();
+    }
+    shuttingDown = true;
+    bool hasOpenHandles = false;
+    uv_walk(&nativeHandle,
+        [](uv_handle_t* uvHandle, void* argument) noexcept {
+            if (uv_is_closing(uvHandle) == 0) {
+                *static_cast<bool*>(argument) = true;
+            }
+        },
+        &hasOpenHandles);
+    if (hasOpenHandles || pendingWork != detachedWork) {
+        print(std::cerr,
+            std::to_array<PrintArg>({std::source_location::current(),
+                ": UvLoop.shutdown: stop services and detach work before draining cleanup\n"}));
+        printStackTrace(std::cerr, 1, 30);
+        std::terminate();
+    }
+    // Failed construction can leave uv_close callbacks queued. Once services
+    // have stopped, only native-only close/detached-work callbacks remain.
+    // Run them before Owned checks their retained loop borrows, even on unwind.
+    // This loop is reserved for the wrapper handles and accounted native work;
+    // foreign requests must be completed before entering this cleanup protocol.
+    while (uv_loop_alive(&nativeHandle) != 0) {
+        uv_run(&nativeHandle, UV_RUN_DEFAULT);
+    }
+    if (pendingWork != 0 || detachedWork != 0) {
+        std::terminate();
+    }
+}
+
 void UvLoop::close(UvLoop* uvLoop) noexcept {
+    uvLoop->shutdown();
     if (uvLoop->initialized) {
         const int status = uv_loop_close(&uvLoop->nativeHandle);
         if (status != 0) {
@@ -70,21 +118,30 @@ std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borro
         Owned<UvTimerHandle> uvTimerHandle(std::make_unique<UvTimerHandle>());
         uvTimerHandle->uvLoop = std::move(uvLoop);
         uvTimerHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvTimerHandle->selfPtr.assign(uvTimerHandle.get());
-        if (errorCode) {
-            return std::unexpected(errorCode);
-        }
-        const int status =
-            uv_timer_init(&uvTimerHandle->uvLoop->nativeHandle, &uvTimerHandle->nativeHandle);
+        // Finish allocation before the native acquisition/commit operation.
+        uvTimerHandle->selfPtr = Any(uvTimerHandle.get());
+        const int status = uvTimerHandle->initialize();
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
-        uvTimerHandle->nativeHandle.data = &uvTimerHandle->selfPtr;
-        uvTimerHandle->initialized = true;
         return uvTimerHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
+}
+
+int UvTimerHandle::initialize() noexcept {
+    if (!uvLoop->initialized || uvLoop->shuttingDown ||
+        this_thread::get_id() != uvLoop->ownerThreadID) {
+        return UV_EINVAL;
+    }
+    // Commit callback recovery and the cleanup flag before throwing setup resumes.
+    const int status = uv_timer_init(&uvLoop->nativeHandle, &nativeHandle);
+    if (status == 0) {
+        nativeHandle.data = &selfPtr;
+        initialized = true;
+    }
+    return status;
 }
 
 void UvTimerHandle::close(UvTimerHandle* uvTimerHandle) noexcept {
@@ -107,21 +164,28 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
         Owned<UvPollHandle> uvPollHandle(std::make_unique<UvPollHandle>());
         uvPollHandle->uvLoop = std::move(uvLoop);
         uvPollHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvPollHandle->selfPtr.assign(uvPollHandle.get());
-        if (errorCode) {
-            return std::unexpected(errorCode);
-        }
-        const int status = uv_poll_init_socket(&uvPollHandle->uvLoop->nativeHandle,
-            &uvPollHandle->nativeHandle, socket);
+        uvPollHandle->selfPtr = Any(uvPollHandle.get());
+        const int status = uvPollHandle->initialize(socket);
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
-        uvPollHandle->nativeHandle.data = &uvPollHandle->selfPtr;
-        uvPollHandle->initialized = true;
         return uvPollHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
+}
+
+int UvPollHandle::initialize(uv_os_sock_t socket) noexcept {
+    if (!uvLoop->initialized || uvLoop->shuttingDown ||
+        this_thread::get_id() != uvLoop->ownerThreadID) {
+        return UV_EINVAL;
+    }
+    const int status = uv_poll_init_socket(&uvLoop->nativeHandle, &nativeHandle, socket);
+    if (status == 0) {
+        nativeHandle.data = &selfPtr;
+        initialized = true;
+    }
+    return status;
 }
 
 void UvPollHandle::close(UvPollHandle* uvPollHandle) noexcept {
@@ -143,21 +207,28 @@ std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borro
         Owned<UvAsyncHandle> uvAsyncHandle(std::make_unique<UvAsyncHandle>());
         uvAsyncHandle->uvLoop = std::move(uvLoop);
         uvAsyncHandle->userData = std::move(userData);
-        const std::error_code errorCode = uvAsyncHandle->selfPtr.assign(uvAsyncHandle.get());
-        if (errorCode) {
-            return std::unexpected(errorCode);
-        }
-        const int status = uv_async_init(&uvAsyncHandle->uvLoop->nativeHandle,
-            &uvAsyncHandle->nativeHandle, uvAsyncCallback);
+        uvAsyncHandle->selfPtr = Any(uvAsyncHandle.get());
+        const int status = uvAsyncHandle->initialize(uvAsyncCallback);
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
-        uvAsyncHandle->nativeHandle.data = &uvAsyncHandle->selfPtr;
-        uvAsyncHandle->initialized = true;
         return uvAsyncHandle;
     } catch (const std::bad_alloc&) {
         return std::unexpected(std::make_error_code(std::errc::not_enough_memory));
     }
+}
+
+int UvAsyncHandle::initialize(uv_async_cb uvAsyncCallback) noexcept {
+    if (!uvLoop->initialized || uvLoop->shuttingDown ||
+        this_thread::get_id() != uvLoop->ownerThreadID) {
+        return UV_EINVAL;
+    }
+    const int status = uv_async_init(&uvLoop->nativeHandle, &nativeHandle, uvAsyncCallback);
+    if (status == 0) {
+        nativeHandle.data = &selfPtr;
+        initialized = true;
+    }
+    return status;
 }
 
 void UvAsyncHandle::close(UvAsyncHandle* uvAsyncHandle) noexcept {

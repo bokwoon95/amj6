@@ -13,7 +13,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
-#include <tuple>
+#include <utility>
 
 namespace amj::javascript {
 namespace safe = amj::safe;
@@ -110,13 +110,12 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        status = JS_SetOpaque(modulePrivateValue.get(), userData.get());
+        status = modulePrivateValue.attachOpaque(std::move(userData));
         if (status < 0) {
             JS_ThrowInternalError(jsContext, "Could not attach console sink");
             return nullptr;
         }
 
-        std::ignore = userData.release();
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:console_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
                 const safe::QuickJSValue modulePrivateValue(

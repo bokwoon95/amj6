@@ -18,6 +18,7 @@
 #include <exception>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <new>
@@ -56,7 +57,15 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         }
         const std::unique_ptr<safe::Any> userData(static_cast<safe::Any*>(uvWork->data));
         DigestWork& digestWork = userData->cast<DigestWork>();
+        if (digestWork.uvLoop->pendingWork <= 0) {
+            std::terminate();
+        }
+        digestWork.uvLoop->pendingWork--;
         if (!digestWork.crypto) {
+            if (digestWork.uvLoop->detachedWork <= 0) {
+                std::terminate();
+            }
+            digestWork.uvLoop->detachedWork--;
             return; // Shutdown detached this request; no JS dependencies remain.
         }
         const safe::Borrowed<Crypto>& crypto = digestWork.crypto;
@@ -128,57 +137,29 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
     }
 }
 
-// Owns both the unsubmitted work and its completion registration. Abandoning
-// setup (including by throwing) removes the registration before freeing work.
-class DigestSubmission {
-public:
-    DigestSubmission(safe::Borrowed<Crypto> crypto, std::unique_ptr<safe::Any> userData,
-        safe::QuickJSValue completion)
-        : crypto(std::move(crypto)), userData(std::move(userData)) {
-        if (this->userData == nullptr) {
-            std::terminate();
-        }
-        uv_work_t* uvWork = &this->userData->cast<DigestWork>().uvWork;
-        uvWork->data = this->userData.get();
-        // This is the final potentially throwing operation in construction.
-        // If insertion throws, member destructors free the still-unsubmitted work.
-        this->crypto->pendingDigests.insert_or_assign(uvWork, std::move(completion));
-        registered = true;
+// All allocating setup precedes this native handoff. Successful submission and
+// releasing local ownership are inseparable: the completion callback then owns
+// both freeing work and removing its registration. Failure retains local ownership.
+int submitDigest(std::unique_ptr<safe::Any>& userData, uv_work_cb doDigest) noexcept {
+    if (userData == nullptr) {
+        std::terminate();
     }
-
-    ~DigestSubmission() {
-        if (registered) {
-            // Erase the pointer-bearing registration while the work is still alive.
-            crypto->pendingDigests.erase(&userData->cast<DigestWork>().uvWork);
-        }
+    DigestWork& digestWork = userData->cast<DigestWork>();
+    if (digestWork.uvLoop->shuttingDown) {
+        return UV_EINVAL;
     }
-
-    DigestSubmission(const DigestSubmission&) = delete;
-    DigestSubmission& operator=(const DigestSubmission&) = delete;
-    DigestSubmission(DigestSubmission&&) = delete;
-    DigestSubmission& operator=(DigestSubmission&&) = delete;
-
-    int submit(uv_work_cb doDigest) noexcept {
-        if (!registered || userData == nullptr) {
-            std::terminate();
-        }
-        const int status = uv_queue_work(&crypto->uvLoop->nativeHandle,
-            &userData->cast<DigestWork>().uvWork, doDigest, digestDidFinish);
-        if (status != 0) {
-            return status; // Retain both cleanup obligations for the destructor.
-        }
-        // Native handoff: no throwing operations may intervene after submission.
-        // digestDidFinish now owns freeing the work and removing the registration.
+    if (digestWork.uvLoop->pendingWork == (std::numeric_limits<int64_t>::max)()) {
+        return UV_ENOMEM;
+    }
+    digestWork.uvWork.data = userData.get();
+    const int status = uv_queue_work(&digestWork.uvLoop->nativeHandle, &digestWork.uvWork,
+        doDigest, digestDidFinish);
+    if (status == 0) {
+        digestWork.uvLoop->pendingWork++;
         std::ignore = userData.release();
-        registered = false;
-        return 0;
     }
-
-private:
-    safe::Borrowed<Crypto> crypto = {};
-    std::unique_ptr<safe::Any> userData = nullptr;
-    bool registered = false;
-};
+    return status;
+}
 
 } // namespace
 
@@ -219,6 +200,12 @@ void Crypto::shutdown() noexcept {
     // temporary map here: even an empty map can allocate on some platforms.
     for (const std::pair<uv_work_t* const, safe::QuickJSValue>& entry : pendingDigests) {
         DigestWork& digestWork = static_cast<safe::Any*>(entry.first->data)->cast<DigestWork>();
+        if (digestWork.uvLoop->detachedWork >= digestWork.uvLoop->pendingWork) {
+            std::terminate();
+        }
+        // The loop may drain this request during destruction only after its
+        // completion has been detached from application JS.
+        digestWork.uvLoop->detachedWork++;
         digestWork.crypto.reset();
     }
     pendingDigests.clear();
@@ -373,16 +360,21 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         }
         digestWork.crypto = crypto.borrow();
         digestWork.uvLoop = crypto->uvLoop.borrow();
-        std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(std::move(digestWork));
-        if (errorCode) {
-            return JS_ThrowOutOfMemory(jsContext);
-        }
+        std::unique_ptr<safe::Any> userData =
+            std::make_unique<safe::Any>(std::move(digestWork));
         safe::QuickJSValue completion(
             safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
             JS_DupValue(jsContext, argv[2])
         );
-        DigestSubmission digestSubmission(crypto.borrow(), std::move(userData),
+        // Before submission, rollback removes the map entry before userData
+        // frees work. After submission, userData is empty and completion owns
+        // both obligations, even if a later setup operation throws.
+        const safe::ScopeExit rollback([&]() noexcept {
+            if (userData != nullptr) {
+                crypto->pendingDigests.erase(&userData->cast<DigestWork>().uvWork);
+            }
+        });
+        crypto->pendingDigests.insert_or_assign(&userData->cast<DigestWork>().uvWork,
             std::move(completion));
         const auto doDigest = [](uv_work_t* uvWork) noexcept {
             if (uvWork == nullptr || uvWork->data == nullptr) {
@@ -397,7 +389,7 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
                 digestWork.opensslError = ERR_get_error();
             }
         };
-        const int status = digestSubmission.submit(doDigest);
+        const int status = submitDigest(userData, doDigest);
         if (status != 0) {
             return JS_ThrowInternalError(jsContext, "cryptoDigest: uv_queue_work: %s",
                 uv_strerror(status));
@@ -453,12 +445,11 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        status = JS_SetOpaque(modulePrivateValue.get(), userData.get());
+        status = modulePrivateValue.attachOpaque(std::move(userData));
         if (status < 0) {
             JS_ThrowInternalError(jsContext, "Could not attach Crypto");
             return nullptr;
         }
-        std::ignore = userData.release();
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:crypto_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
                 const JSValue randomFunction =

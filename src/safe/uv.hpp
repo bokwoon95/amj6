@@ -4,8 +4,10 @@
 
 #include <uv.h>
 
+#include <cstdint>
 #include <expected>
 #include <system_error>
+#include <thread>
 
 namespace amj::safe {
 
@@ -21,8 +23,22 @@ struct UvLoop {
     [[nodiscard]] static std::expected<Owned<UvLoop>, std::error_code> create() noexcept;
     static void close(UvLoop* uvLoop) noexcept;
 
+    // Called automatically by Owned before borrower validation. Only drain after
+    // services have stopped: every handle must be closing and all queued work
+    // must be detached from JS. Never run application callbacks during teardown.
+    void shutdown() noexcept;
+
     uv_loop_t nativeHandle = {};
     bool initialized = false;
+    bool shuttingDown = false;
+    std::thread::id ownerThreadID = {};
+    // Owner-thread accounting for submitted asynchronous work. Detached work
+    // retains its loop borrow but its completion performs native cleanup only.
+    int64_t pendingWork = 0;
+    int64_t detachedWork = 0;
+
+private:
+    int initialize() noexcept;
 };
 
 // Native data points to selfPtr, an Any containing a non-owning pointer to this
@@ -50,6 +66,9 @@ struct UvTimerHandle {
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
+
+private:
+    int initialize() noexcept;
 };
 
 struct UvPollHandle {
@@ -68,6 +87,9 @@ struct UvPollHandle {
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
+
+private:
+    int initialize(uv_os_sock_t socket) noexcept;
 };
 
 struct UvAsyncHandle {
@@ -86,6 +108,9 @@ struct UvAsyncHandle {
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
+
+private:
+    int initialize(uv_async_cb uvAsyncCallback) noexcept;
 };
 
 } // namespace amj::safe

@@ -22,7 +22,6 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -162,6 +161,10 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
             return JS_ThrowInternalError(jsContext, "timeoutSet: timer creation: %s",
                 timerResult.error().message().c_str());
         }
+        // Until the timer ID is returned, abandoning setup must cancel any
+        // published registration. Declare this before insertion so even an
+        // exception immediately after insertion rolls the registration back.
+        safe::ScopeExit rollback([&]() noexcept { timeout->timerMap.erase(timerID); });
         timeout->timerMap.try_emplace(timerID);
         Timeout::Timer& timer = timeout->timerMap.at(timerID);
         timer.callback = std::move(callback);
@@ -205,11 +208,12 @@ JSValue timeoutSet(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
         status = uv_timer_start(&timer.uvTimerHandle->nativeHandle, uvTimerCallback,
             static_cast<uint64_t>(delayMs), 0);
         if (status != 0) {
-            timeout->timerMap.erase(timerID);
             return JS_ThrowInternalError(jsContext, "timeoutSet: uv_timer_start: %s",
                 uv_strerror(status));
         }
-        return JS_NewInt32(jsContext, timerID);
+        const JSValue result = JS_NewInt32(jsContext, timerID);
+        rollback.release(); // The caller now owns cancellation via this timer ID.
+        return result;
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
@@ -286,6 +290,7 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeou
                 timeoutClassID = timeoutClassIDMap.at(jsRuntime);
             } else {
                 JS_NewClassID(jsRuntime, &timeoutClassID);
+                safe::ScopeExit rollback([&]() noexcept { timeoutClassIDMap.erase(jsRuntime); });
                 timeoutClassIDMap.insert_or_assign(jsRuntime, timeoutClassID);
                 const auto jsRuntimeFinalizer = [](JSRuntime* jsRuntime, void* /* argument */) {
                     const std::lock_guard<std::mutex> lock(timeoutClassIDMutex);
@@ -293,9 +298,9 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeou
                 };
                 const int status = JS_AddRuntimeFinalizer(jsRuntime, jsRuntimeFinalizer, nullptr);
                 if (status < 0) {
-                    timeoutClassIDMap.erase(jsRuntime);
                     throw std::bad_alloc();
                 }
+                rollback.release(); // The runtime finalizer now removes the entry.
             }
         }
 
@@ -333,13 +338,11 @@ JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeou
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        int status = JS_SetOpaque(modulePrivateValue.get(), userData.get());
+        int status = modulePrivateValue.attachOpaque(std::move(userData));
         if (status < 0) {
             JS_ThrowInternalError(jsContext, "Could not attach Timeout");
             return nullptr;
         }
-
-        std::ignore = userData.release();
 
         // Define the function entries to register.
         struct FunctionEntry {

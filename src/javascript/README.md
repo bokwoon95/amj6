@@ -127,8 +127,17 @@ finalization may require resetting that context's owner.
 
 ## Cleanup contract
 
-This is the cleanup contract for the host-owned implementation. All steps run
-on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
+Use `javascript::Runtime` (`runtime.hpp`) to own the loop, QuickJS runtime/context,
+and native services together. Construct it empty before resource creation and
+move each successful factory result into its corresponding field. Its destructor
+performs the cleanup sequence below even if later initialization throws. The
+`pendingError` field supplies error storage for its FetchClient. Keep the Runtime
+at a stable address; do not move its resources out or resume JS after shutdown.
+External JS values/borrows must leave scope before it. Host-specific handles must
+be closed before its shutdown begins. Repeated `shutdown()` is harmless.
+
+This is the cleanup contract implemented by Runtime, or required of a custom host.
+All steps run on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
 
 1. **Stop executing application JavaScript.** Stop accepting scripts/commands
    that run JS. Finish the current callback before beginning teardown. Do not
@@ -167,6 +176,11 @@ on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_t`.
    must not access the freed `JSContext*` or `JSRuntime*`, including through repeated
    cleanup calls (`shutdown()` for fetch, timeout, and crypto).
 6. **Close the libuv loop.** Reset its `Owned<UvLoop>`. This returns void.
+   Its automatic shutdown hook also drains already-closing handles and detached
+   work before borrower validation, protecting failed-construction unwinding.
+   It rejects still-open handles and work still attached to JS rather than
+   executing application callbacks. Foreign/raw native requests must already be
+   completed; this drain is for wrapper-managed handles and accounted work only.
    Outstanding loop borrows or `UV_EBUSY` indicate incomplete native cleanup and
    terminate with diagnostics; the owner never ignores a failed native close.
 

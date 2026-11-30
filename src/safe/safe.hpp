@@ -20,6 +20,46 @@
 
 namespace amj::safe {
 
+// Runs cleanup at scope exit, including return and exception unwinding, unless
+// release() is called. Stores the callable directly without allocating. Pass a
+// temporary callable or explicitly move one in; moving and invoking it must not
+// throw, so acquiring or transferring the cleanup obligation cannot fail.
+template <typename Cleanup> class [[nodiscard]] ScopeExit {
+    static_assert(std::is_nothrow_move_constructible_v<Cleanup>,
+        "ScopeExit cleanup must be nothrow move-constructible");
+    static_assert(std::is_nothrow_invocable_v<Cleanup&>, "ScopeExit cleanup must not throw");
+    static_assert(std::is_nothrow_destructible_v<Cleanup>,
+        "ScopeExit cleanup must be nothrow destructible");
+
+public:
+    explicit ScopeExit(Cleanup&& cleanup) noexcept : cleanup(std::move(cleanup)), active(true) {}
+
+    ~ScopeExit() noexcept {
+        if (active) {
+            cleanup();
+        }
+    }
+
+    ScopeExit(const ScopeExit&) = delete;
+
+    ScopeExit& operator=(const ScopeExit&) = delete;
+
+    ScopeExit(ScopeExit&& other) noexcept
+        : cleanup(std::move(other.cleanup)), active(std::exchange(other.active, false)) {}
+
+    ScopeExit& operator=(ScopeExit&&) = delete;
+
+    void release() noexcept {
+        active = false;
+    }
+
+private:
+    Cleanup cleanup = {};
+    bool active = false;
+};
+
+template <typename Cleanup> ScopeExit(Cleanup) -> ScopeExit<Cleanup>;
+
 struct PrintArg {
     PrintArg(std::string_view text) noexcept : value(text) {}
 

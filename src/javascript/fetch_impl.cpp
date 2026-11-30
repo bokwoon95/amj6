@@ -899,11 +899,10 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         if (responseError) {
             throw std::bad_alloc();
         }
-        if (JS_SetOpaque(response.get(), responseData.get()) < 0) {
+        if (response.attachOpaque(std::move(responseData)) < 0) {
             fetchClient->fetchStateMap.erase(fetchStateID);
             return JS_ThrowInternalError(jsContext, "Could not attach FetchResponse");
         }
-        std::ignore = responseData.release();
         if (JS_DefinePropertyValueStr(jsContext, response.get(), "ready",
                 JS_DupValue(jsContext, fetchState->responseReadyPromise.promise.get()),
                 JS_PROP_ENUMERABLE) < 0) {
@@ -1703,6 +1702,9 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchCli
                 clientClassID = fetchClientClassIDMap.at(&jsRuntime);
             } else {
                 JS_NewClassID(&jsRuntime, &clientClassID);
+                safe::ScopeExit rollback([&]() noexcept {
+                    fetchClientClassIDMap.erase(&jsRuntime);
+                });
                 fetchClientClassIDMap.insert_or_assign(&jsRuntime, clientClassID);
                 const auto jsRuntimeFinalizer = [](JSRuntime* jsRuntime, void* /* argument */) {
                     const std::lock_guard<std::mutex> lock(classIDMutex);
@@ -1710,9 +1712,9 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchCli
                 };
                 const int status = JS_AddRuntimeFinalizer(&jsRuntime, jsRuntimeFinalizer, nullptr);
                 if (status < 0) {
-                    fetchClientClassIDMap.erase(&jsRuntime);
                     throw std::bad_alloc();
                 }
+                rollback.release(); // The runtime finalizer now removes the entry.
             }
         }
         const JSClassDef clientClass = {
@@ -1737,6 +1739,9 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchCli
                 fetchResponseClassID = fetchResponseClassIDMap.at(&jsRuntime);
             } else {
                 JS_NewClassID(&jsRuntime, &fetchResponseClassID);
+                safe::ScopeExit rollback([&]() noexcept {
+                    fetchResponseClassIDMap.erase(&jsRuntime);
+                });
                 fetchResponseClassIDMap.insert_or_assign(&jsRuntime, fetchResponseClassID);
                 const auto jsRuntimeFinalizer = [](JSRuntime* jsRuntime, void* /* argument */) {
                     const std::lock_guard<std::mutex> lock(classIDMutex);
@@ -1744,9 +1749,9 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchCli
                 };
                 const int status = JS_AddRuntimeFinalizer(&jsRuntime, jsRuntimeFinalizer, nullptr);
                 if (status < 0) {
-                    fetchResponseClassIDMap.erase(&jsRuntime);
                     throw std::bad_alloc();
                 }
+                rollback.release(); // The runtime finalizer now removes the entry.
             }
         }
         const JSClassDef responseClass = {
@@ -1814,11 +1819,10 @@ JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchCli
             JS_ThrowOutOfMemory(&jsContext);
             return nullptr;
         }
-        if (JS_SetOpaque(client.get(), userData.get()) < 0) {
+        if (client.attachOpaque(std::move(userData)) < 0) {
             JS_ThrowInternalError(&jsContext, "Could not attach FetchClient");
             return nullptr;
         }
-        std::ignore = userData.release();
         const JSValue send = JS_NewCFunction(&jsContext, FetchClient::send, "send", 1);
         if (JS_IsException(send) || JS_DefinePropertyValueStr(&jsContext, client.get(), "send",
                                         send, JS_PROP_ENUMERABLE) < 0) {

@@ -131,6 +131,23 @@ QuickJSValue& QuickJSValue::operator=(QuickJSValue&& other) noexcept {
     return *this;
 }
 
+int QuickJSValue::attachOpaque(std::unique_ptr<Any> userData) const noexcept {
+    if (userData == nullptr) {
+        std::terminate();
+    }
+    if (!JS_IsObject(jsValue)) {
+        return -1;
+    }
+    if (JS_GetOpaque(jsValue, JS_GetClassID(jsValue)) != nullptr) {
+        std::terminate(); // Never overwrite an existing finalizer-owned payload.
+    }
+    const int status = JS_SetOpaque(jsValue, userData.get());
+    if (status >= 0) {
+        std::ignore = userData.release();
+    }
+    return status;
+}
+
 void QuickJSValue::reset() noexcept {
     if (quickJSContext) {
         JS_FreeValue(quickJSContext->nativeHandle, jsValue);

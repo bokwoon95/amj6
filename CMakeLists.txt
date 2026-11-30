@@ -166,7 +166,7 @@ endif()
 
 ## == src/javascript == ##
 
-# File-by-file dependency order: javascript -> text -> URL -> event -> console -> timeout -> abort -> crypto -> fetch.
+# File-by-file dependency order: javascript -> text -> URL -> event -> console -> timeout -> abort -> crypto -> fetch -> runtime.
 add_library(amj_javascript STATIC
     src/javascript/javascript.hpp
     src/javascript/javascript.cpp
@@ -192,6 +192,8 @@ add_library(amj_javascript STATIC
     src/javascript/fetch_impl.cpp
     src/javascript/fetch.js
     src/javascript/fetch_impl.d.ts
+    src/javascript/runtime.hpp
+    src/javascript/runtime.cpp
 )
 list(APPEND amj_libraries amj_javascript)
 target_link_libraries(amj_javascript PUBLIC amj_errors amj_safe_quickjs amj_safe_uv amj_safe_curl PRIVATE amj_integers Threads::Threads ada::ada httplib::httplib OpenSSL::SSL OpenSSL::Crypto CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
