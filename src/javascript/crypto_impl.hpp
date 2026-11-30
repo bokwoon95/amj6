@@ -34,13 +34,13 @@ namespace safe = amj::safe;
 // loop until queued work/completions finish before closing/destroying the loop.
 // Work and JS carriers retain Weak<Crypto>, not permanent service borrows. Active
 // completions lock a tracked borrow. Detached completions only free native storage
-// but retain their own loop borrow until completion. Shutdown releases the
+// with weak loop references, even while the loop owner is being destroyed. Shutdown releases the
 // service-level context/loop borrows; expired JS carriers report an error.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 struct Crypto {
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
-    std::function<void(JSContext*)> jsExecutePendingJobs = {};
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
     std::map<uv_work_t*, safe::QuickJSValue> pendingDigests =
         {}; // Host-owned JS references; released on completion/shutdown.
@@ -50,7 +50,7 @@ struct Crypto {
     // Validation failures are returned; allocation exceptions propagate.
     static std::expected<safe::Owned<Crypto>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
-        std::function<void(JSContext*)> jsExecutePendingJobs);
+        std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
     ~Crypto();
     Crypto(const Crypto&) = delete;
     Crypto& operator=(const Crypto&) = delete;
@@ -72,13 +72,14 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst thisValue, int 
 // Copies input before returning; worker threads never access JS values/storage.
 // Completion receives (error, result), with null error on success and null result
 // on failure. Returns undefined, or JS_EXCEPTION if submission fails.
-JSValue cryptoDigest(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    safe::Borrowed<Crypto> crypto);
+JSValue cryptoDigest(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst thisValue,
+    int argc, JSValueConst* argv, safe::Borrowed<Crypto> crypto);
 
 // Registers amj:crypto_impl. Call once per context before loading crypto.js.
 // Stores Weak<Crypto>; never deletes it. The host shuts it down before freeing
 // the context; calls through expired carriers report a JS error.
 // Returns a context-owned module, or nullptr with a pending exception.
-JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> crypto);
+JSModuleDef* createCryptoImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<Crypto> crypto);
 
 } // namespace amj::javascript

@@ -88,15 +88,17 @@ void UvLoop::shutdown() noexcept {
     }
     // Failed construction can leave uv_close callbacks queued. Once services
     // have stopped, only native-only close/detached-work callbacks remain.
-    // Run them before Owned checks their retained loop borrows, even on unwind.
+    // Native loop storage survives until this drain finishes, even on unwind.
     // This loop is reserved for the wrapper handles and accounted native work;
     // foreign requests must be completed before entering this cleanup protocol.
     while (uv_loop_alive(&nativeHandle) != 0) {
         uv_run(&nativeHandle, UV_RUN_DEFAULT);
     }
-    if (pendingWork != 0 || detachedWork != 0) {
-        std::terminate();
-    }
+    // During consuming destruction weak locks fail. Detached completions can
+    // then only free their own storage, not update this object's counters. Native
+    // loop quiescence confirms that all accounted work has actually completed.
+    pendingWork = 0;
+    detachedWork = 0;
 }
 
 void UvLoop::destroy(UvLoop* uvLoop) noexcept {
@@ -118,11 +120,11 @@ std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borro
     Any userData) noexcept {
     try {
         Owned<UvTimerHandle> uvTimerHandle(std::make_unique<UvTimerHandle>());
-        uvTimerHandle->uvLoop = std::move(uvLoop);
+        uvTimerHandle->uvLoop = uvLoop.weak();
         uvTimerHandle->userData = std::move(userData);
         // Finish allocation before the native acquisition/commit operation.
         uvTimerHandle->selfPtr = Any(uvTimerHandle.get());
-        const int status = uvTimerHandle->initialize();
+        const int status = uvTimerHandle->initialize(std::move(uvLoop));
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
@@ -132,7 +134,7 @@ std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borro
     }
 }
 
-int UvTimerHandle::initialize() noexcept {
+int UvTimerHandle::initialize(Borrowed<UvLoop> uvLoop) noexcept {
     if (!uvLoop->initialized || uvLoop->shuttingDown ||
         this_thread::get_id() != uvLoop->ownerThreadID) {
         return UV_EINVAL;
@@ -156,7 +158,7 @@ void UvTimerHandle::destroy(UvTimerHandle* uvTimerHandle) noexcept {
             delete static_cast<Any*>(uvHandle->data)->cast<UvTimerHandle*>();
         });
     // uv_close stops ordinary callbacks and defers deletion. Application payload
-    // borrows end now; only selfPtr, native storage, and the loop borrow survive.
+    // borrows end now; only selfPtr, native storage, and a weak loop reference survive.
     uvTimerHandle->userData = Any();
 }
 
@@ -164,10 +166,10 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
     uv_os_sock_t socket, Any userData) noexcept {
     try {
         Owned<UvPollHandle> uvPollHandle(std::make_unique<UvPollHandle>());
-        uvPollHandle->uvLoop = std::move(uvLoop);
+        uvPollHandle->uvLoop = uvLoop.weak();
         uvPollHandle->userData = std::move(userData);
         uvPollHandle->selfPtr = Any(uvPollHandle.get());
-        const int status = uvPollHandle->initialize(socket);
+        const int status = uvPollHandle->initialize(std::move(uvLoop), socket);
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
@@ -177,7 +179,7 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
     }
 }
 
-int UvPollHandle::initialize(uv_os_sock_t socket) noexcept {
+int UvPollHandle::initialize(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket) noexcept {
     if (!uvLoop->initialized || uvLoop->shuttingDown ||
         this_thread::get_id() != uvLoop->ownerThreadID) {
         return UV_EINVAL;
@@ -207,10 +209,10 @@ std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borro
     uv_async_cb uvAsyncCallback, Any userData) noexcept {
     try {
         Owned<UvAsyncHandle> uvAsyncHandle(std::make_unique<UvAsyncHandle>());
-        uvAsyncHandle->uvLoop = std::move(uvLoop);
+        uvAsyncHandle->uvLoop = uvLoop.weak();
         uvAsyncHandle->userData = std::move(userData);
         uvAsyncHandle->selfPtr = Any(uvAsyncHandle.get());
-        const int status = uvAsyncHandle->initialize(uvAsyncCallback);
+        const int status = uvAsyncHandle->initialize(std::move(uvLoop), uvAsyncCallback);
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
         }
@@ -220,7 +222,7 @@ std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borro
     }
 }
 
-int UvAsyncHandle::initialize(uv_async_cb uvAsyncCallback) noexcept {
+int UvAsyncHandle::initialize(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback) noexcept {
     if (!uvLoop->initialized || uvLoop->shuttingDown ||
         this_thread::get_id() != uvLoop->ownerThreadID) {
         return UV_EINVAL;

@@ -36,7 +36,8 @@ enum class CurlTransferStatus : std::uint8_t {
 };
 
 struct FetchRequest {
-    static std::optional<FetchRequest> create(JSContext& jsContext, JSValueConst jsValue);
+    static std::optional<FetchRequest> create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+        JSValueConst jsValue);
 
     std::string method = "";
 
@@ -114,7 +115,7 @@ public:
     static std::expected<safe::Owned<FetchClient>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
         safe::Borrowed<errors::Error> pendingError,
-        std::function<void(JSContext&)> jsExecutePendingJobs);
+        std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
 
     ~FetchClient();
     FetchClient(const FetchClient&) = delete;
@@ -153,7 +154,7 @@ private:
     // close or destroy any native module service, free the context/runtime, or
     // throw. Host teardown must wait until JS execution and native callbacks return;
     // JS must not resume after teardown begins. Captures must be native-only.
-    std::function<void(JSContext&)> jsExecutePendingJobs = {};
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
 
     safe::Owned<safe::CurlMultiHandle> curlMultiHandle = {};
 
@@ -179,8 +180,9 @@ struct FetchResponse {
     uint64_t fetchStateID = 0;
 
     // Locks the response's weak owner into fetchClient for the caller's operation.
-    static std::optional<std::reference_wrapper<FetchResponse>> fromThisValue(JSContext& jsContext,
-        JSValueConst thisValue, safe::Borrowed<FetchClient>& fetchClient);
+    static std::optional<std::reference_wrapper<FetchResponse>>
+    fromThisValue(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst thisValue,
+        safe::Borrowed<FetchClient>& fetchClient);
 
     static JSValue read(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv);
 
@@ -200,6 +202,7 @@ struct FetchResponse {
 // Registers amj:fetch_impl, exporting fetchClient with send(fetchRequest).
 // Stores Weak<FetchClient>; expired carriers report errors. Call once per context before fetch.js.
 // Returns a context-owned module, or nullptr with a pending exception.
-JSModuleDef* createFetchImplModule(JSContext& jsContext, safe::Borrowed<FetchClient> fetchClient);
+JSModuleDef* createFetchImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<FetchClient> fetchClient);
 
 } // namespace amj::javascript

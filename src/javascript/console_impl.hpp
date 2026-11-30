@@ -1,5 +1,6 @@
 #pragma once
 
+#include "safe/quickjs.hpp"
 #include "safe/safe.hpp"
 
 #include <quickjs.h>
@@ -31,7 +32,7 @@ struct ConsoleSink {
 // JS arguments: level (log/debug/info/warn/error) and already-formatted text.
 // Returns undefined, or JS_EXCEPTION. Borrows the ConsoleSink carrier retained
 // in functionData[0] by the module's JS_NewCFunctionData binding.
-JSValue consoleWrite(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
+JSValue consoleWrite(JSContext* nativeContext, JSValueConst thisValue, int argc, JSValueConst* argv,
     int magic, JSValueConst* functionData);
 
 // Registers amj:console_impl, exporting consoleWrite(level, text).
@@ -50,6 +51,7 @@ JSValue consoleWrite(JSContext* jsContext, JSValueConst thisValue, int argc, JSV
 //
 // Call once per context before loading consumers. Returns an engine-managed
 // module, or nullptr with a pending exception. No globals are installed.
-JSModuleDef* createConsoleImplModule(JSContext* jsContext, safe::Borrowed<ConsoleSink> consoleSink);
+JSModuleDef* createConsoleImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<ConsoleSink> consoleSink);
 
 } // namespace amj::javascript

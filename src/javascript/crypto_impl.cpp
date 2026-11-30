@@ -43,7 +43,7 @@ struct DigestWork {
     uv_work_t uvWork = {};
     safe::Weak<Crypto> crypto = {}; // Only read/written on the owner thread.
     bool detached = false;
-    safe::Borrowed<safe::UvLoop> uvLoop = {}; // Retained through detached completion.
+    safe::Weak<safe::UvLoop> uvLoop = {}; // Native completion owns only the work storage.
     const EVP_MD* digestType = nullptr;
     std::vector<uint8_t> input = {};
     std::array<unsigned char, EVP_MAX_MD_SIZE> output = {};
@@ -59,15 +59,25 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         }
         const std::unique_ptr<safe::Any> userData(static_cast<safe::Any*>(uvWork->data));
         DigestWork& digestWork = userData->cast<DigestWork>();
-        if (digestWork.uvLoop->pendingWork <= 0) {
-            std::terminate();
-        }
-        digestWork.uvLoop->pendingWork--;
-        if (digestWork.detached) {
-            if (digestWork.uvLoop->detachedWork <= 0) {
+        std::optional<safe::Borrowed<safe::UvLoop>> loopResult = digestWork.uvLoop.lock();
+        if (!loopResult.has_value()) {
+            if (!digestWork.detached) {
                 std::terminate();
             }
-            digestWork.uvLoop->detachedWork--;
+            // UvLoop::destroy is draining this native request. Its storage stays
+            // alive until uv_run finishes, but it no longer accepts weak locks.
+            return;
+        }
+        const safe::Borrowed<safe::UvLoop> uvLoop = std::move(loopResult.value());
+        if (uvLoop->pendingWork <= 0) {
+            std::terminate();
+        }
+        uvLoop->pendingWork--;
+        if (digestWork.detached) {
+            if (uvLoop->detachedWork <= 0) {
+                std::terminate();
+            }
+            uvLoop->detachedWork--;
             return; // Shutdown detached this request; no JS dependencies remain.
         }
         std::optional<safe::Borrowed<Crypto>> cryptoResult =
@@ -79,7 +89,7 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
-        JSContext* jsContext = crypto->quickJSContext->nativeHandle;
+        const safe::Borrowed<safe::QuickJSContext> quickJSContext = crypto->quickJSContext.borrow();
         const std::map<uv_work_t*, safe::QuickJSValue>::node_type completionNode =
             crypto->pendingDigests.extract(uvWork);
         if (completionNode.empty()) {
@@ -103,35 +113,37 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
             if (digestWork.outputLength > digestWork.output.size()) {
                 throw std::runtime_error("OpenSSL returned an invalid digest length");
             }
-            outputValue =
-                JS_NewArrayBufferCopy(jsContext, digestWork.output.data(), digestWork.outputLength);
+            outputValue = JS_NewArrayBufferCopy(quickJSContext->nativeHandle,
+                digestWork.output.data(), digestWork.outputLength);
         } catch (const std::bad_alloc&) {
-            JS_ThrowOutOfMemory(jsContext);
+            JS_ThrowOutOfMemory(quickJSContext->nativeHandle);
         } catch (const std::exception& exception) {
-            JS_ThrowInternalError(jsContext, "cryptoDigest: %s", exception.what());
+            JS_ThrowInternalError(quickJSContext->nativeHandle, "cryptoDigest: %s",
+                exception.what());
         } catch (...) {
-            JS_ThrowInternalError(jsContext, "cryptoDigest: unexpected native failure");
+            JS_ThrowInternalError(quickJSContext->nativeHandle,
+                "cryptoDigest: unexpected native failure");
         }
-        const safe::QuickJSValue output(safe::QuickJSContext::borrow(jsContext), outputValue);
+        const safe::QuickJSValue output(quickJSContext.borrow(), outputValue);
         JSValue errorValue = JS_NULL;
         if (JS_IsException(output.get())) {
-            errorValue = JS_GetException(jsContext);
-            if (!setstringfield(jsContext, errorValue, "name", "OperationError")) {
-                JS_FreeValue(jsContext, errorValue);
-                errorValue = JS_GetException(jsContext);
+            errorValue = JS_GetException(quickJSContext->nativeHandle);
+            if (!setstringfield(quickJSContext.borrow(), errorValue, "name", "OperationError")) {
+                JS_FreeValue(quickJSContext->nativeHandle, errorValue);
+                errorValue = JS_GetException(quickJSContext->nativeHandle);
             }
         }
-        const safe::QuickJSValue error(safe::QuickJSContext::borrow(jsContext), errorValue);
+        const safe::QuickJSValue error(quickJSContext.borrow(), errorValue);
         std::array<JSValue, 2> arguments = {error.get(), JS_NULL};
         if (!JS_IsException(output.get())) {
             arguments.at(1) = output.get();
         }
         {
-            const safe::QuickJSValue result(safe::QuickJSContext::borrow(jsContext),
-                JS_Call(jsContext, completion.get(), JS_UNDEFINED,
+            const safe::QuickJSValue result(quickJSContext.borrow(),
+                JS_Call(quickJSContext->nativeHandle, completion.get(), JS_UNDEFINED,
                     static_cast<int>(arguments.size()), arguments.data()));
         }
-        crypto->jsExecutePendingJobs(jsContext);
+        crypto->jsExecutePendingJobs(quickJSContext.borrow());
     } catch (...) {
         // No C++ exception may escape a libuv callback or a throwing host hook.
         std::terminate();
@@ -141,22 +153,23 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
 // All allocating setup precedes this native handoff. Successful submission and
 // releasing local ownership are inseparable: the completion callback then owns
 // both freeing work and removing its registration. Failure retains local ownership.
-int submitDigest(std::unique_ptr<safe::Any>& userData, uv_work_cb doDigest) noexcept {
+int submitDigest(std::unique_ptr<safe::Any>& userData, safe::Borrowed<safe::UvLoop> uvLoop,
+    uv_work_cb doDigest) noexcept {
     if (userData == nullptr) {
         std::terminate();
     }
     DigestWork& digestWork = userData->cast<DigestWork>();
-    if (digestWork.uvLoop->shuttingDown) {
+    if (uvLoop->shuttingDown) {
         return UV_EINVAL;
     }
-    if (digestWork.uvLoop->pendingWork == (std::numeric_limits<int64_t>::max)()) {
+    if (uvLoop->pendingWork == (std::numeric_limits<int64_t>::max)()) {
         return UV_ENOMEM;
     }
     digestWork.uvWork.data = userData.get();
-    const int status = uv_queue_work(&digestWork.uvLoop->nativeHandle, &digestWork.uvWork, doDigest,
-        digestDidFinish);
+    const int status =
+        uv_queue_work(&uvLoop->nativeHandle, &digestWork.uvWork, doDigest, digestDidFinish);
     if (status == 0) {
-        digestWork.uvLoop->pendingWork++;
+        uvLoop->pendingWork++;
         std::ignore = userData.release();
     }
     return status;
@@ -164,9 +177,10 @@ int submitDigest(std::unique_ptr<safe::Any>& userData, uv_work_cb doDigest) noex
 
 } // namespace
 
-std::expected<safe::Owned<Crypto>, errors::Error>
-Crypto::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-    safe::Borrowed<safe::UvLoop> uvLoop, std::function<void(JSContext*)> jsExecutePendingJobs) {
+std::expected<safe::Owned<Crypto>, errors::Error> Crypto::create(
+    safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs
+) {
     if (!quickJSContext || !uvLoop || !jsExecutePendingJobs) {
         return std::unexpected(errors::Error{
             .errorCode = std::make_error_code(std::errc::invalid_argument),
@@ -201,12 +215,12 @@ void Crypto::shutdown() noexcept {
     // temporary map here: even an empty map can allocate on some platforms.
     for (const std::pair<uv_work_t* const, safe::QuickJSValue>& entry : pendingDigests) {
         DigestWork& digestWork = static_cast<safe::Any*>(entry.first->data)->cast<DigestWork>();
-        if (digestWork.uvLoop->detachedWork >= digestWork.uvLoop->pendingWork) {
+        if (uvLoop->detachedWork >= uvLoop->pendingWork) {
             std::terminate();
         }
         // The loop may drain this request during destruction only after its
         // completion has been detached from application JS.
-        digestWork.uvLoop->detachedWork++;
+        uvLoop->detachedWork++;
         digestWork.detached = true;
         digestWork.crypto.reset();
     }
@@ -217,16 +231,18 @@ void Crypto::shutdown() noexcept {
 
 JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv) {
+    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+        safe::QuickJSContext::borrow(jsContext);
     try {
         const int arrayType = argc > 0 ? JS_GetTypedArrayType(argv[0]) : -1;
         if (arrayType < JS_TYPED_ARRAY_UINT8C || arrayType > JS_TYPED_ARRAY_BIG_UINT64) {
-            safe::QuickJSValue error(safe::QuickJSContext::borrow(jsContext),
-                JS_NewError(jsContext));
+            safe::QuickJSValue error(quickJSContext.borrow(), JS_NewError(jsContext));
             if (JS_IsException(error.get())) {
                 return JS_EXCEPTION;
             }
-            if (!setstringfield(jsContext, error.get(), "name", "TypeMismatchError") ||
-                !setstringfield(jsContext, error.get(), "message",
+            if (!setstringfield(quickJSContext.borrow(), error.get(), "name",
+                    "TypeMismatchError") ||
+                !setstringfield(quickJSContext.borrow(), error.get(), "message",
                     "getRandomValues requires an integer typed array")) {
                 return JS_EXCEPTION;
             }
@@ -234,7 +250,7 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
         }
         std::size_t byteOffset = 0;
         std::size_t byteLength = 0;
-        const safe::QuickJSValue buffer(safe::QuickJSContext::borrow(jsContext),
+        const safe::QuickJSValue buffer(quickJSContext.borrow(),
             JS_GetTypedArrayBuffer(jsContext, argv[0], &byteOffset, &byteLength, nullptr));
         if (JS_IsException(buffer.get())) {
             return JS_EXCEPTION;
@@ -251,13 +267,13 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
                 "getRandomValues cannot modify an immutable buffer");
         }
         if (byteLength > 65536) {
-            safe::QuickJSValue error(safe::QuickJSContext::borrow(jsContext),
-                JS_NewError(jsContext));
+            safe::QuickJSValue error(quickJSContext.borrow(), JS_NewError(jsContext));
             if (JS_IsException(error.get())) {
                 return JS_EXCEPTION;
             }
-            if (!setstringfield(jsContext, error.get(), "name", "QuotaExceededError") ||
-                !setstringfield(jsContext, error.get(), "message",
+            if (!setstringfield(quickJSContext.borrow(), error.get(), "name",
+                    "QuotaExceededError") ||
+                !setstringfield(quickJSContext.borrow(), error.get(), "message",
                     "getRandomValues exceeds 65536 bytes")) {
                 return JS_EXCEPTION;
             }
@@ -292,23 +308,24 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
     }
 }
 
-JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
-    JSValueConst* argv, safe::Borrowed<Crypto> crypto) {
+JSValue cryptoDigest(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    JSValueConst /* thisValue */, int argc, JSValueConst* argv, safe::Borrowed<Crypto> crypto) {
     try {
         if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
-        if (crypto->shuttingDown || jsContext != crypto->quickJSContext->nativeHandle) {
-            return JS_ThrowInternalError(jsContext,
+        if (crypto->shuttingDown ||
+            quickJSContext->nativeHandle != crypto->quickJSContext->nativeHandle) {
+            return JS_ThrowInternalError(quickJSContext->nativeHandle,
                 "cryptoDigest: wrong context or service is shut down");
         }
         if (argc < 3 || !JS_IsString(argv[0]) ||
             JS_GetTypedArrayType(argv[1]) != JS_TYPED_ARRAY_UINT8 ||
-            !JS_IsFunction(jsContext, argv[2])) {
-            return JS_ThrowTypeError(jsContext,
+            !JS_IsFunction(quickJSContext->nativeHandle, argv[2])) {
+            return JS_ThrowTypeError(quickJSContext->nativeHandle,
                 "cryptoDigest requires an algorithm, Uint8Array, and completion callback");
         }
-        const std::optional<std::string> algorithm = jsstring(jsContext, argv[0]);
+        const std::optional<std::string> algorithm = jsstring(quickJSContext.borrow(), argv[0]);
         if (!algorithm.has_value()) {
             return JS_EXCEPTION;
         }
@@ -322,41 +339,45 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
         } else if (algorithm.value() == "SHA-512") {
             digestType = EVP_sha512();
         } else {
-            return JS_ThrowTypeError(jsContext, "Unsupported digest algorithm");
+            return JS_ThrowTypeError(quickJSContext->nativeHandle, "Unsupported digest algorithm");
         }
         std::size_t byteOffset = 0;
         std::size_t byteLength = 0;
-        const safe::QuickJSValue buffer(safe::QuickJSContext::borrow(jsContext),
-            JS_GetTypedArrayBuffer(jsContext, argv[1], &byteOffset, &byteLength, nullptr));
+        const safe::QuickJSValue buffer(quickJSContext.borrow(),
+            JS_GetTypedArrayBuffer(quickJSContext->nativeHandle, argv[1], &byteOffset, &byteLength,
+                nullptr));
         if (JS_IsException(buffer.get())) {
             return JS_EXCEPTION;
         }
         if (!JS_IsArrayBuffer(buffer.get())) {
-            return JS_ThrowTypeError(jsContext, "cryptoDigest does not accept shared buffers");
+            return JS_ThrowTypeError(quickJSContext->nativeHandle,
+                "cryptoDigest does not accept shared buffers");
         }
         std::size_t bufferLength = 0;
-        const uint8_t* bytes = JS_GetArrayBuffer(jsContext, &bufferLength, buffer.get());
-        if (bytes == nullptr && JS_HasException(jsContext)) {
+        const uint8_t* bytes =
+            JS_GetArrayBuffer(quickJSContext->nativeHandle, &bufferLength, buffer.get());
+        if (bytes == nullptr && JS_HasException(quickJSContext->nativeHandle)) {
             return JS_EXCEPTION;
         }
         if (byteOffset > bufferLength || byteLength > bufferLength - byteOffset) {
-            return JS_ThrowTypeError(jsContext, "Invalid digest input bounds");
+            return JS_ThrowTypeError(quickJSContext->nativeHandle, "Invalid digest input bounds");
         }
         DigestWork digestWork;
         digestWork.digestType = digestType;
         digestWork.input.resize(byteLength);
         if (byteLength != 0) {
             if (bytes == nullptr) {
-                return JS_ThrowInternalError(jsContext, "Missing digest input storage");
+                return JS_ThrowInternalError(quickJSContext->nativeHandle,
+                    "Missing digest input storage");
             }
             // Snapshot the validated slice before returning or invoking any JS.
             std::copy_n(bytes + byteOffset, byteLength, digestWork.input.data());
         }
         digestWork.crypto = crypto.weak();
-        digestWork.uvLoop = crypto->uvLoop.borrow();
+        digestWork.uvLoop = crypto->uvLoop.weak();
         std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>(std::move(digestWork));
-        safe::QuickJSValue completion(safe::QuickJSContext::borrow(jsContext),
-            JS_DupValue(jsContext, argv[2]));
+        safe::QuickJSValue completion(quickJSContext.borrow(),
+            JS_DupValue(quickJSContext->nativeHandle, argv[2]));
         // Before submission, rollback removes the map entry before userData
         // frees work. After submission, userData is empty and completion owns
         // both obligations, even if a later setup operation throws.
@@ -380,32 +401,36 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst /* thisValue */, int arg
                 digestWork.opensslError = ERR_get_error();
             }
         };
-        const int status = submitDigest(userData, doDigest);
+        const int status = submitDigest(userData, crypto->uvLoop.borrow(), doDigest);
         if (status != 0) {
-            return JS_ThrowInternalError(jsContext, "cryptoDigest: uv_queue_work: %s",
-                uv_strerror(status));
+            return JS_ThrowInternalError(quickJSContext->nativeHandle,
+                "cryptoDigest: uv_queue_work: %s", uv_strerror(status));
         }
         return JS_UNDEFINED;
     } catch (const std::bad_alloc&) {
-        return JS_ThrowOutOfMemory(jsContext);
+        return JS_ThrowOutOfMemory(quickJSContext->nativeHandle);
     } catch (const std::exception& exception) {
-        return JS_ThrowInternalError(jsContext, "cryptoDigest: %s", exception.what());
+        return JS_ThrowInternalError(quickJSContext->nativeHandle, "cryptoDigest: %s",
+            exception.what());
     } catch (...) {
-        return JS_ThrowInternalError(jsContext, "cryptoDigest: unexpected native failure");
+        return JS_ThrowInternalError(quickJSContext->nativeHandle,
+            "cryptoDigest: unexpected native failure");
     }
 }
 
-JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> crypto) {
+JSModuleDef* createCryptoImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<Crypto> crypto) {
     try {
         if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
-        if (crypto->shuttingDown || jsContext != crypto->quickJSContext->nativeHandle) {
-            JS_ThrowInternalError(jsContext,
+        if (crypto->shuttingDown ||
+            quickJSContext->nativeHandle != crypto->quickJSContext->nativeHandle) {
+            JS_ThrowInternalError(quickJSContext->nativeHandle,
                 "createCryptoImplModule: wrong context or service is shut down");
             return nullptr;
         }
-        JSRuntime* jsRuntime = JS_GetRuntime(jsContext);
+        JSRuntime* jsRuntime = quickJSContext->quickJSRuntime->nativeHandle;
         JSClassID cryptoClassID = 0;
         JS_NewClassID(jsRuntime, &cryptoClassID);
         const JSClassDef jsClassDef = {
@@ -420,27 +445,24 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
         };
         int status = JS_NewClass(jsRuntime, cryptoClassID, &jsClassDef);
         if (status < 0) {
-            JS_ThrowOutOfMemory(jsContext);
+            JS_ThrowOutOfMemory(quickJSContext->nativeHandle);
             return nullptr;
         }
-        safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
-            JS_NewObjectProtoClass(jsContext, JS_NULL, cryptoClassID));
+        safe::QuickJSValue modulePrivateValue(quickJSContext.borrow(),
+            JS_NewObjectProtoClass(quickJSContext->nativeHandle, JS_NULL, cryptoClassID));
         if (JS_IsException(modulePrivateValue.get())) {
             return nullptr;
         }
-        std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>();
-        const std::error_code errorCode = userData->assign(crypto.weak());
-        if (errorCode) {
-            JS_ThrowOutOfMemory(jsContext);
-            return nullptr;
-        }
+        std::unique_ptr<safe::Any> userData = std::make_unique<safe::Any>(crypto.weak());
         status = modulePrivateValue.attachOpaque(std::move(userData));
         if (status < 0) {
-            JS_ThrowInternalError(jsContext, "Could not attach Crypto");
+            JS_ThrowInternalError(quickJSContext->nativeHandle, "Could not attach Crypto");
             return nullptr;
         }
-        JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:crypto_impl",
+        JSModuleDef* jsModuleDef = JS_NewCModule(quickJSContext->nativeHandle, "amj:crypto_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
+                const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+                    safe::QuickJSContext::borrow(jsContext);
                 const JSValue randomFunction =
                     JS_NewCFunction(jsContext, cryptoGetRandomValues, "cryptoGetRandomValues", 1);
                 if (JS_IsException(randomFunction)) {
@@ -451,7 +473,7 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
                 if (status < 0) {
                     return -1;
                 }
-                const safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
+                const safe::QuickJSValue modulePrivateValue(quickJSContext.borrow(),
                     JS_GetModulePrivateValue(jsContext, jsModuleDef));
                 if (JS_IsException(modulePrivateValue.get())) {
                     return -1;
@@ -459,6 +481,8 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
                 const auto digestCallback = [](JSContext* jsContext, JSValueConst thisValue,
                                                 int argc, JSValueConst* argv, int /* magic */,
                                                 JSValueConst* functionData) -> JSValue {
+                    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+                        safe::QuickJSContext::borrow(jsContext);
                     const void* cryptoData =
                         JS_GetOpaque2(jsContext, functionData[0], JS_GetClassID(functionData[0]));
                     if (cryptoData == nullptr) {
@@ -472,10 +496,11 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
                         return JS_ThrowInternalError(jsContext, "Crypto owner has expired");
                     }
                     const safe::Borrowed<Crypto> crypto = std::move(cryptoResult.value());
-                    return cryptoDigest(jsContext, thisValue, argc, argv, crypto.borrow());
+                    return cryptoDigest(quickJSContext.borrow(), thisValue, argc, argv,
+                        crypto.borrow());
                 };
                 JSValueConst functionData = modulePrivateValue.get();
-                safe::QuickJSValue digestFunction(safe::QuickJSContext::borrow(jsContext),
+                safe::QuickJSValue digestFunction(quickJSContext.borrow(),
                     JS_NewCFunctionData(jsContext, digestCallback, 3, 0, 1, &functionData));
                 if (JS_IsException(digestFunction.get())) {
                     return -1;
@@ -494,23 +519,27 @@ JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto>
         if (jsModuleDef == nullptr) {
             return nullptr;
         }
-        if (JS_AddModuleExport(jsContext, jsModuleDef, "cryptoGetRandomValues") < 0 ||
-            JS_AddModuleExport(jsContext, jsModuleDef, "cryptoDigest") < 0) {
+        if (JS_AddModuleExport(quickJSContext->nativeHandle, jsModuleDef, "cryptoGetRandomValues") <
+                0 ||
+            JS_AddModuleExport(quickJSContext->nativeHandle, jsModuleDef, "cryptoDigest") < 0) {
             return nullptr;
         }
-        status = JS_SetModulePrivateValue(jsContext, jsModuleDef, modulePrivateValue.release());
+        status = JS_SetModulePrivateValue(quickJSContext->nativeHandle, jsModuleDef,
+            modulePrivateValue.release());
         if (status < 0) {
             return nullptr;
         }
         return jsModuleDef;
     } catch (const std::bad_alloc&) {
-        JS_ThrowOutOfMemory(jsContext);
+        JS_ThrowOutOfMemory(quickJSContext->nativeHandle);
         return nullptr;
     } catch (const std::exception& exception) {
-        JS_ThrowInternalError(jsContext, "createCryptoImplModule: %s", exception.what());
+        JS_ThrowInternalError(quickJSContext->nativeHandle, "createCryptoImplModule: %s",
+            exception.what());
         return nullptr;
     } catch (...) {
-        JS_ThrowInternalError(jsContext, "createCryptoImplModule: unexpected native failure");
+        JS_ThrowInternalError(quickJSContext->nativeHandle,
+            "createCryptoImplModule: unexpected native failure");
         return nullptr;
     }
 }

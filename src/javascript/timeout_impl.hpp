@@ -35,7 +35,7 @@ namespace safe = amj::safe;
 // shutdown() releases service-level context/loop borrows but does not run the
 // loop or wait for close callbacks. Timer payloads retain Weak<Timeout>, not
 // self-borrows; executing callbacks lock tracked borrows until they return.
-// Their native allocations retain loop borrows until deferred deletion.
+// Their native allocations have weak loop references until deferred deletion.
 // The host must call shutdown() while the context/runtime are alive, stop JS
 // execution. Expired JS carriers cannot acquire another service borrow.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
@@ -52,7 +52,7 @@ struct Timeout {
 
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
-    std::function<void(JSContext*)> jsExecutePendingJobs = {};
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
     std::thread::id ownerThreadID = {};
     int32_t timerIDCounter = 0; // Last allocated timer ID; allocation starts at 1.
     std::map<int32_t, Timer> timerMap =
@@ -64,7 +64,7 @@ struct Timeout {
     // initialize or run the borrowed loop; supply an initialized loop.
     static std::expected<safe::Owned<Timeout>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
-        std::function<void(JSContext*)> jsExecutePendingJobs);
+        std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
     ~Timeout();
     Timeout(const Timeout&) = delete;
     Timeout& operator=(const Timeout&) = delete;
@@ -81,19 +81,20 @@ struct Timeout {
 // Returns a timer ID in [1, INT32_MAX], or JS_EXCEPTION. JS owns coercion,
 // clamping, and forwarding extra callback arguments. Requires timeout's context
 // and owner thread. Libuv's zero-delay timer runs on a subsequent loop iteration.
-JSValue timeoutSet(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    safe::Borrowed<Timeout> timeout);
+JSValue timeoutSet(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst thisValue,
+    int argc, JSValueConst* argv, safe::Borrowed<Timeout> timeout);
 
 // timerID: nonnegative safe integer. Unknown/cleared IDs have no effect.
 // Returns undefined, or JS_EXCEPTION. Only cancels this state's timers.
-JSValue timeoutClear(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv,
-    safe::Borrowed<Timeout> timeout);
+JSValue timeoutClear(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst thisValue,
+    int argc, JSValueConst* argv, safe::Borrowed<Timeout> timeout);
 
 // Registers amj:timeout_impl, exporting timeoutSet and timeoutClear. Call once
 // per context before loading timeout.js. Stores Weak<Timeout>; never deletes it.
 // The host shuts it down before freeing the context. Calls through expired
 // carriers report a JS error. Returns a context-owned module, or
 // nullptr with a pending exception.
-JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeout> timeout);
+JSModuleDef* createTimeoutImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    safe::Borrowed<Timeout> timeout);
 
 } // namespace amj::javascript

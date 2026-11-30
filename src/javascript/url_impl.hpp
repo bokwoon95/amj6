@@ -1,8 +1,12 @@
 #pragma once
 
+#include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
+
 #include <quickjs.h>
 
 namespace amj::javascript {
+namespace safe = amj::safe;
 
 // Stateless Ada callbacks used by url.js. All require the context's owner thread.
 // Inputs are already-coerced strings; each callback validates its own arguments.
@@ -29,6 +33,6 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst thisValue, int argc, J
 // Registers amj:url_impl with the four named function exports above. Call once
 // per context before loading url.js. Returns a context-owned module, or nullptr
 // with a pending exception. No scheduler is needed.
-JSModuleDef* createURLImplModule(JSContext* jsContext);
+JSModuleDef* createURLImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext);
 
 } // namespace amj::javascript

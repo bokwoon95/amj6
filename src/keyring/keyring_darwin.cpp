@@ -37,6 +37,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <CoreFoundation/CFBase.h>
@@ -58,9 +59,7 @@ template <typename T> struct ScopedCFRef {
     T ownedObject = nullptr;
 
     ScopedCFRef() = default;
-    explicit ScopedCFRef(T object) noexcept {
-        this->ownedObject = object;
-    }
+    explicit ScopedCFRef(T object) noexcept : ownedObject(object) {}
     ~ScopedCFRef() {
         if (ownedObject != nullptr) {
             CFRelease(ownedObject);
@@ -68,6 +67,9 @@ template <typename T> struct ScopedCFRef {
     }
     ScopedCFRef(const ScopedCFRef&) = delete;
     ScopedCFRef& operator=(const ScopedCFRef&) = delete;
+    ScopedCFRef(ScopedCFRef&& other) noexcept
+        : ownedObject(std::exchange(other.ownedObject, nullptr)) {}
+    ScopedCFRef& operator=(ScopedCFRef&&) = delete;
 };
 
 errors::Error makeError(OSStatus status) {
@@ -99,36 +101,34 @@ errors::Error makeError(OSStatus status) {
     return error;
 }
 
-// Returns an owned dictionary under Core Foundation's Create rule.
-std::expected<CFMutableDictionaryRef, errors::Error> createQuery(const std::string& service,
-    const std::string& user) {
+// Ownership stays guarded throughout construction and return to the caller.
+std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error>
+createQuery(const std::string& service, const std::string& user) {
     const ScopedCFRef<CFStringRef> cfService(CFStringCreateWithCString(kCFAllocatorDefault,
         service.c_str(), kCFStringEncodingUTF8));
     const ScopedCFRef<CFStringRef> cfUser(CFStringCreateWithCString(kCFAllocatorDefault,
         user.c_str(), kCFStringEncodingUTF8));
-    CFMutableDictionaryRef query = CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
-        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (query == nullptr || cfService.ownedObject == nullptr || cfUser.ownedObject == nullptr) {
-        if (query != nullptr) {
-            CFRelease(query);
-        }
+    ScopedCFRef<CFMutableDictionaryRef> query(CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks));
+    if (query.ownedObject == nullptr || cfService.ownedObject == nullptr ||
+        cfUser.ownedObject == nullptr) {
         return std::unexpected(errors::message("Failed to create credential query"));
     }
-    CFDictionaryAddValue(query, kSecClass, kSecClassGenericPassword);
-    CFDictionaryAddValue(query, kSecAttrAccount, cfUser.ownedObject);
-    CFDictionaryAddValue(query, kSecAttrService, cfService.ownedObject);
+    CFDictionaryAddValue(query.ownedObject, kSecClass, kSecClassGenericPassword);
+    CFDictionaryAddValue(query.ownedObject, kSecAttrAccount, cfUser.ownedObject);
+    CFDictionaryAddValue(query.ownedObject, kSecAttrService, cfService.ownedObject);
     return query;
 }
 
 } // namespace
 
 errors::Error save(const std::string& service, const std::string& user, const std::string& value) {
-    const std::expected<CFMutableDictionaryRef, errors::Error> queryResult =
+    const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
     if (!queryResult.has_value()) {
         return queryResult.error();
     }
-    const ScopedCFRef<CFMutableDictionaryRef> query(queryResult.value());
+    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
     if (value.size() > static_cast<std::size_t>(std::numeric_limits<CFIndex>::max())) {
         return errors::message("Secret too long");
     }
@@ -159,12 +159,12 @@ errors::Error save(const std::string& service, const std::string& user, const st
 
 std::expected<std::string, errors::Error> load(const std::string& service,
     const std::string& user) {
-    const std::expected<CFMutableDictionaryRef, errors::Error> queryResult =
+    const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
     if (!queryResult.has_value()) {
         return std::unexpected(queryResult.error());
     }
-    const ScopedCFRef<CFMutableDictionaryRef> query(queryResult.value());
+    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
     CFDictionaryAddValue(query.ownedObject, kSecReturnData, kCFBooleanTrue);
     CFTypeRef result = nullptr;
     const OSStatus status = SecItemCopyMatching(query.ownedObject, &result);
@@ -189,12 +189,12 @@ std::expected<std::string, errors::Error> load(const std::string& service,
 }
 
 errors::Error remove(const std::string& service, const std::string& user) {
-    const std::expected<CFMutableDictionaryRef, errors::Error> queryResult =
+    const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
     if (!queryResult.has_value()) {
         return queryResult.error();
     }
-    const ScopedCFRef<CFMutableDictionaryRef> query(queryResult.value());
+    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
     const OSStatus status = SecItemDelete(query.ownedObject);
     if (status != errSecSuccess) {
         return makeError(status);
@@ -203,14 +203,14 @@ errors::Error remove(const std::string& service, const std::string& user) {
 }
 
 std::expected<bool, errors::Error> isAvailable() {
-    const std::expected<CFMutableDictionaryRef, errors::Error> queryResult =
+    const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery("keyring.availability_check_service", "availability_check_account");
     if (!queryResult.has_value()) {
         errors::Error error = queryResult.error();
         error.errorCode = ErrorCode::Unavailable;
         return std::unexpected(error);
     }
-    const ScopedCFRef<CFMutableDictionaryRef> query(queryResult.value());
+    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
     CFDictionaryAddValue(query.ownedObject, kSecReturnData, kCFBooleanFalse);
     const OSStatus status = SecItemCopyMatching(query.ownedObject, nullptr);
     if (status == errSecSuccess || status == errSecItemNotFound) {

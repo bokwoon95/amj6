@@ -2,6 +2,7 @@
 
 #include "javascript.hpp"
 #include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
 
 #include <ada.h> // IWYU pragma: keep
 #include <ada/implementation.h>
@@ -25,6 +26,8 @@ namespace amj::javascript {
 namespace safe = amj::safe;
 
 JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, JSValueConst* argv) {
+    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+        safe::QuickJSContext::borrow(jsContext);
     try {
         if (argc < 1) {
             return JS_ThrowTypeError(jsContext,
@@ -35,7 +38,7 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "urlParse: arg0: input not a string");
         }
-        const std::optional<std::string> input = jsstring(jsContext, argv[0]);
+        const std::optional<std::string> input = jsstring(quickJSContext.borrow(), argv[0]);
         if (!input.has_value()) {
             return JS_EXCEPTION;
         }
@@ -49,7 +52,7 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
             if (!JS_IsString(argv[1])) {
                 return JS_ThrowTypeError(jsContext, "urlParse: arg1: base is not a string");
             }
-            const std::optional<std::string> base = jsstring(jsContext, argv[1]);
+            const std::optional<std::string> base = jsstring(quickJSContext.borrow(), argv[1]);
             if (!base.has_value()) {
                 return JS_EXCEPTION;
             }
@@ -99,7 +102,7 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
                 {"hash", JSONValue::string(std::string(url.get_hash()))},
             }
         )
-            .toJSValue(jsContext);
+            .toJSValue(quickJSContext.borrow());
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
@@ -111,6 +114,8 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
 
 JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv) {
+    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+        safe::QuickJSContext::borrow(jsContext);
     try {
         if (argc < 3) {
             return JS_ThrowTypeError(jsContext,
@@ -121,7 +126,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg0: href not a string");
         }
-        const std::optional<std::string> href = jsstring(jsContext, argv[0]);
+        const std::optional<std::string> href = jsstring(quickJSContext.borrow(), argv[0]);
         if (!href.has_value()) {
             return JS_EXCEPTION;
         }
@@ -133,7 +138,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[1])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg1: component not a string");
         }
-        const std::optional<std::string> component = jsstring(jsContext, argv[1]);
+        const std::optional<std::string> component = jsstring(quickJSContext.borrow(), argv[1]);
         if (!component.has_value()) {
             return JS_EXCEPTION;
         }
@@ -146,7 +151,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[2])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg2: value not a string");
         }
-        const std::optional<std::string> value = jsstring(jsContext, argv[2]);
+        const std::optional<std::string> value = jsstring(quickJSContext.borrow(), argv[2]);
         if (!value.has_value()) {
             return JS_EXCEPTION;
         }
@@ -233,7 +238,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
                 {"hash", JSONValue::string(std::string(url.get_hash()))},
             }
         )
-            .toJSValue(jsContext);
+            .toJSValue(quickJSContext.borrow());
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
@@ -245,6 +250,8 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
 
 JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv) {
+    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+        safe::QuickJSContext::borrow(jsContext);
     try {
         if (argc < 1) {
             return JS_ThrowTypeError(jsContext,
@@ -255,7 +262,7 @@ JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "queryStringParse: arg0: queryString not a string");
         }
-        const std::optional<std::string> queryString = jsstring(jsContext, argv[0]);
+        const std::optional<std::string> queryString = jsstring(quickJSContext.borrow(), argv[0]);
         if (!queryString.has_value()) {
             return JS_EXCEPTION;
         }
@@ -276,7 +283,7 @@ JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int
                 JSONValue::string(entry.second),
             }));
         }
-        return JSONValue::array(entries).toJSValue(jsContext);
+        return JSONValue::array(entries).toJSValue(quickJSContext.borrow());
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
@@ -288,6 +295,8 @@ JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int
 
 JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int argc,
     JSValueConst* argv) {
+    const safe::Borrowed<safe::QuickJSContext> quickJSContext =
+        safe::QuickJSContext::borrow(jsContext);
     try {
         if (argc < 1) {
             return JS_ThrowTypeError(jsContext, "queryStringify: requires 1 argument (%d provided)",
@@ -299,7 +308,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         if (!JS_IsArray(entries)) {
             return JS_ThrowTypeError(jsContext, "queryStringify: arg0: entries not an array");
         }
-        const safe::QuickJSValue entriesLength(safe::QuickJSContext::borrow(jsContext),
+        const safe::QuickJSValue entriesLength(quickJSContext.borrow(),
             JS_GetPropertyStr(jsContext, entries, "length"));
         if (JS_IsException(entriesLength.get())) {
             return JS_EXCEPTION;
@@ -319,7 +328,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         std::size_t numBytes = 0;
         for (size_t index = 0; index < countSize; index++) {
             // Get entry array.
-            const safe::QuickJSValue entryJSValue(safe::QuickJSContext::borrow(jsContext),
+            const safe::QuickJSValue entryJSValue(quickJSContext.borrow(),
                 JS_GetPropertyUint32(jsContext, entries, static_cast<uint32_t>(index)));
             if (JS_IsException(entryJSValue.get())) {
                 return JS_EXCEPTION;
@@ -328,7 +337,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                 return JS_ThrowTypeError(jsContext,
                     "queryStringify: arg0: entries[%zu] not an array", index);
             }
-            const safe::QuickJSValue entryLength(safe::QuickJSContext::borrow(jsContext),
+            const safe::QuickJSValue entryLength(quickJSContext.borrow(),
                 JS_GetPropertyStr(jsContext, entryJSValue.get(), "length"));
             if (JS_IsException(entryLength.get())) {
                 return JS_EXCEPTION;
@@ -344,7 +353,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get name string.
-            const safe::QuickJSValue nameJSValue(safe::QuickJSContext::borrow(jsContext),
+            const safe::QuickJSValue nameJSValue(quickJSContext.borrow(),
                 JS_GetPropertyUint32(jsContext, entryJSValue.get(), 0));
             if (JS_IsException(nameJSValue.get())) {
                 return JS_EXCEPTION;
@@ -353,7 +362,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                 return JS_ThrowTypeError(jsContext,
                     "queryStringify: arg0: entries[%zu][0] must be a string", index);
             }
-            const std::optional<std::string> name = jsstring(jsContext, nameJSValue.get());
+            const std::optional<std::string> name =
+                jsstring(quickJSContext.borrow(), nameJSValue.get());
             if (!name.has_value()) {
                 return JS_EXCEPTION;
             }
@@ -363,7 +373,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get value string.
-            const safe::QuickJSValue valueJSValue(safe::QuickJSContext::borrow(jsContext),
+            const safe::QuickJSValue valueJSValue(quickJSContext.borrow(),
                 JS_GetPropertyUint32(jsContext, entryJSValue.get(), 1));
             if (JS_IsException(valueJSValue.get())) {
                 return JS_EXCEPTION;
@@ -372,7 +382,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                 return JS_ThrowTypeError(jsContext,
                     "queryStringify: arg0: entries[%zu][1] must be a string", index);
             }
-            const std::optional<std::string> value = jsstring(jsContext, valueJSValue.get());
+            const std::optional<std::string> value =
+                jsstring(quickJSContext.borrow(), valueJSValue.get());
             if (!value.has_value()) {
                 return JS_EXCEPTION;
             }
@@ -394,7 +405,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         if (queryString.size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "queryStringify: queryString is too big");
         }
-        return JSONValue::string(queryString).toJSValue(jsContext);
+        return JSONValue::string(queryString).toJSValue(quickJSContext.borrow());
     } catch (const std::bad_alloc&) {
         return JS_ThrowOutOfMemory(jsContext);
     } catch (const std::exception& exception) {
@@ -404,7 +415,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
     }
 }
 
-JSModuleDef* createURLImplModule(JSContext* jsContext) {
+JSModuleDef* createURLImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext) {
     try {
         static const std::vector<JSCFunctionListEntry> functionList = {
             JS_CFUNC_DEF("urlParse", 1, urlParse),
@@ -412,7 +423,7 @@ JSModuleDef* createURLImplModule(JSContext* jsContext) {
             JS_CFUNC_DEF("queryStringParse", 1, queryStringParse),
             JS_CFUNC_DEF("queryStringify", 1, queryStringify),
         };
-        JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:url_impl",
+        JSModuleDef* jsModuleDef = JS_NewCModule(quickJSContext->nativeHandle, "amj:url_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
                 return JS_SetModuleExportList(jsContext, jsModuleDef, functionList.data(),
                     static_cast<int>(functionList.size()));
@@ -420,13 +431,13 @@ JSModuleDef* createURLImplModule(JSContext* jsContext) {
         if (jsModuleDef == nullptr) {
             return nullptr;
         }
-        if (JS_AddModuleExportList(jsContext, jsModuleDef, functionList.data(),
+        if (JS_AddModuleExportList(quickJSContext->nativeHandle, jsModuleDef, functionList.data(),
                 static_cast<int>(functionList.size())) < 0) {
             return nullptr;
         }
         return jsModuleDef;
     } catch (const std::bad_alloc&) {
-        JS_ThrowOutOfMemory(jsContext);
+        JS_ThrowOutOfMemory(quickJSContext->nativeHandle);
         return nullptr;
     }
 }

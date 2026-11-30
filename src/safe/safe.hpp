@@ -101,8 +101,7 @@ void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
 // the stored type, terminating on empty/mismatched storage; it cannot validate a
 // raw pointer's lifetime. Native callbacks must establish that an incoming void*
 // points to live Any storage before casting it. Payload moves/destruction must
-// not throw. Construction may allocate/throw; assign() instead reports allocation
-// failure without replacing the existing payload.
+// not throw. Construction may allocate/throw; moves and empty construction do not.
 class Any {
 public:
     Any() noexcept = default;
@@ -161,20 +160,6 @@ public:
             std::terminate();
         }
         return typedState->value;
-    }
-
-    template <typename T> [[nodiscard]] std::error_code assign(T value) noexcept {
-        static_assert(std::is_nothrow_move_constructible_v<T>,
-            "Any payloads must be nothrow move-constructible");
-        static_assert(std::is_nothrow_destructible_v<T>,
-            "Any payloads must be nothrow destructible");
-        try {
-            std::unique_ptr<State> replacement = std::make_unique<TypedState<T>>(std::move(value));
-            state = std::move(replacement);
-            return {};
-        } catch (const std::bad_alloc&) {
-            return std::make_error_code(std::errc::not_enough_memory);
-        }
     }
 
 private:
@@ -372,13 +357,11 @@ private:
 
 // Owns a stable object and separate stable lifetime state. Resource::destroy(Resource*)
 // may consume the allocation synchronously or defer its destruction; it must not throw.
-// Types without that customization are deleted normally. An optional void shutdown()
-// noexcept hook first stops registrations and releases internal borrows without
-// destroying the object. It must be idempotent and safe after partial initialization.
-// Resource types are not themselves owners: construct native resources through
-// their factories and keep them in Owned. Allocating owner constructors can throw;
-// failed adoption still invokes custom cleanup. shutdown() cannot justify freeing
-// external borrowers: they are checked after internal registrations are stopped.
+// Types without that customization are deleted normally. Borrowers are validated
+// before destruction; no pre-destruction hook runs. Resource cleanup must be safe
+// after partial initialization. Native resources must be constructed through their
+// factories and kept in Owned. Allocating owner constructors can throw; failed
+// adoption still invokes consuming cleanup.
 // Moves preserve object addresses. get(), ->, and * terminate when empty/moved-from.
 template <typename T> class Owned {
 private:
@@ -409,12 +392,7 @@ public:
             }
         } catch (...) {
             // This constructor has not completed, so ~Owned will not run.
-            // Custom resources still need shutdown and consuming cleanup on failure.
-            if constexpr (requires(T& resourceValue) { resourceValue.shutdown(); }) {
-                static_assert(noexcept(this->resource->shutdown()));
-                static_assert(std::is_void_v<decltype(this->resource->shutdown())>);
-                this->resource->shutdown();
-            }
+            // Custom resources still need consuming cleanup on failure.
             if constexpr (requires(T* resourcePointer) { T::destroy(resourcePointer); }) {
                 static_assert(noexcept(T::destroy(this->resource.get())));
                 static_assert(std::is_void_v<decltype(T::destroy(this->resource.get()))>);
@@ -455,11 +433,6 @@ public:
             std::terminate();
         }
         state->closing = true;
-        if constexpr (requires(T& resourceValue) { resourceValue.shutdown(); }) {
-            static_assert(noexcept(resource->shutdown()));
-            static_assert(std::is_void_v<decltype(resource->shutdown())>);
-            resource->shutdown();
-        }
         if (!state->borrowers.empty()) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": released owned resource with outstanding borrowers:\n"}));

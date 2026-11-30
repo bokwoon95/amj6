@@ -23,7 +23,7 @@ struct UvLoop {
     [[nodiscard]] static std::expected<Owned<UvLoop>, std::error_code> create() noexcept;
     static void destroy(UvLoop* uvLoop) noexcept;
 
-    // Called automatically by Owned before borrower validation. Only drain after
+    // Called explicitly by the coordinator, and by destroy(). Only drain after
     // services have stopped: every handle must be closing and all queued work
     // must be detached from JS. Never run application callbacks during teardown.
     // Stop JS/native application execution before calling this on the owner thread.
@@ -37,7 +37,7 @@ struct UvLoop {
     bool shuttingDown = false;
     std::thread::id ownerThreadID = {};
     // Owner-thread accounting for submitted asynchronous work. Detached work
-    // retains its loop borrow but its completion performs native cleanup only.
+    // has only a weak loop reference; its completion performs native cleanup only.
     int64_t pendingWork = 0;
     int64_t detachedWork = 0;
 
@@ -49,15 +49,15 @@ private:
 // resource. Only recover it inside legitimate libuv callbacks. destroy() consumes
 // the allocation and deletes it in the native close callback. Application userData
 // is cleared synchronously after uv_close stops ordinary callbacks; the native
-// storage, selfPtr, and loop borrow remain until deletion. Active callbacks must
+// storage, selfPtr, and weak loop reference remain until deletion. Active callbacks must
 // retain their own tracked service borrows before closing a handle, and must not
 // access its userData afterward. Never overwrite nativeHandle.data or uv_close
 // the handle outside this ownership protocol. All operations require the loop's
 // owner thread. Native resources must be created/owned through these factories.
 // The self-pointer is not a tracked borrow: validity comes from libuv's callback
 // lifecycle. Application payloads retaining other services must use Borrowed<T>.
-// Closing an owner schedules deletion; UvLoop::shutdown drains these callbacks
-// before its owner validates the remaining loop borrows, including on unwind.
+// Closing an owner schedules deletion; UvLoop::destroy drains these callbacks
+// before freeing native loop storage, including during exception unwinding.
 struct UvTimerHandle {
     UvTimerHandle() noexcept = default;
     UvTimerHandle(const UvTimerHandle&) = delete;
@@ -69,14 +69,14 @@ struct UvTimerHandle {
     create(Borrowed<UvLoop> uvLoop, Any userData) noexcept;
     static void destroy(UvTimerHandle* uvTimerHandle) noexcept;
 
-    Borrowed<UvLoop> uvLoop = {};
+    Weak<UvLoop> uvLoop = {};
     uv_timer_t nativeHandle = {};
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
 
 private:
-    int initialize() noexcept;
+    int initialize(Borrowed<UvLoop> uvLoop) noexcept;
 };
 
 struct UvPollHandle {
@@ -90,14 +90,14 @@ struct UvPollHandle {
     create(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket, Any userData) noexcept;
     static void destroy(UvPollHandle* uvPollHandle) noexcept;
 
-    Borrowed<UvLoop> uvLoop = {};
+    Weak<UvLoop> uvLoop = {};
     uv_poll_t nativeHandle = {};
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
 
 private:
-    int initialize(uv_os_sock_t socket) noexcept;
+    int initialize(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket) noexcept;
 };
 
 struct UvAsyncHandle {
@@ -111,14 +111,14 @@ struct UvAsyncHandle {
     create(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback, Any userData) noexcept;
     static void destroy(UvAsyncHandle* uvAsyncHandle) noexcept;
 
-    Borrowed<UvLoop> uvLoop = {};
+    Weak<UvLoop> uvLoop = {};
     uv_async_t nativeHandle = {};
     bool initialized = false;
     Any selfPtr = {};
     Any userData = {};
 
 private:
-    int initialize(uv_async_cb uvAsyncCallback) noexcept;
+    int initialize(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback) noexcept;
 };
 
 } // namespace amj::safe

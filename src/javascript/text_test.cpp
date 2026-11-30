@@ -57,7 +57,7 @@ protected:
         const safe::QuickJSValue result(quickJSContext.borrow(),
             JS_Eval(jsContext, source.c_str(), source.size(), AMJ_TEXT_SOURCE_PATH,
                 JS_EVAL_TYPE_MODULE));
-        JSContext* exceptionContext = jsContext;
+        const safe::Borrowed<safe::QuickJSContext> exceptionContext = quickJSContext.borrow();
         JSValue exceptionValue = JS_UNDEFINED;
         if (JS_IsException(result.get())) {
             exceptionValue = JS_GetException(jsContext);
@@ -72,7 +72,11 @@ protected:
                     return testing::AssertionFailure()
                            << "QuickJS job failed without an exception context";
                 }
-                exceptionContext = jobContext;
+                // This fixture owns exactly one context. Do not recover an
+                // untracked job context through the native callback adapter.
+                if (jobContext != quickJSContext->nativeHandle) {
+                    return testing::AssertionFailure() << "QuickJS job used an unknown context";
+                }
                 exceptionValue = JS_GetException(jobContext);
             } else {
                 const JSPromiseStateEnum promiseState = JS_PromiseState(jsContext, result.get());
@@ -90,35 +94,30 @@ protected:
                 exceptionValue = JS_PromiseResult(jsContext, result.get());
             }
         }
-        const safe::QuickJSValue exception(safe::QuickJSContext::borrow(exceptionContext),
-            exceptionValue);
-        const std::optional<std::string> message = jsstring(exceptionContext, exception.get());
+        const safe::QuickJSValue exception(exceptionContext.borrow(), exceptionValue);
+        const std::optional<std::string> message =
+            jsstring(exceptionContext.borrow(), exception.get());
         std::string diagnostic = "JavaScript test failed";
         if (message.has_value()) {
             diagnostic += ": " + message.value();
         } else {
-            const safe::QuickJSValue conversionException(
-                safe::QuickJSContext::borrow(exceptionContext), JS_GetException(exceptionContext)
-            );
+            const safe::QuickJSValue conversionException(exceptionContext.borrow(),
+                JS_GetException(exceptionContext->nativeHandle));
         }
         if (JS_IsObject(exception.get())) {
-            const safe::QuickJSValue stack(safe::QuickJSContext::borrow(exceptionContext),
-                JS_GetPropertyStr(exceptionContext, exception.get(), "stack"));
+            const safe::QuickJSValue stack(exceptionContext.borrow(),
+                JS_GetPropertyStr(exceptionContext->nativeHandle, exception.get(), "stack"));
             if (JS_IsException(stack.get())) {
-                const safe::QuickJSValue stackException(
-                    safe::QuickJSContext::borrow(exceptionContext),
-                    JS_GetException(exceptionContext)
-                );
+                const safe::QuickJSValue stackException(exceptionContext.borrow(),
+                    JS_GetException(exceptionContext->nativeHandle));
             } else if (JS_IsString(stack.get())) {
                 const std::optional<std::string> stackText =
-                    jsstring(exceptionContext, stack.get());
+                    jsstring(exceptionContext.borrow(), stack.get());
                 if (stackText.has_value()) {
                     diagnostic += "\n" + stackText.value();
                 } else {
-                    const safe::QuickJSValue conversionException(
-                        safe::QuickJSContext::borrow(exceptionContext),
-                        JS_GetException(exceptionContext)
-                    );
+                    const safe::QuickJSValue conversionException(exceptionContext.borrow(),
+                        JS_GetException(exceptionContext->nativeHandle));
                 }
             }
         }
