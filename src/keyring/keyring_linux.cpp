@@ -53,7 +53,7 @@ SecretSchema makeSchema() {
     return schema;
 }
 
-errors::Error makeError(GError* error) {
+errors::Error makeError(const GError* error) {
     if (error == nullptr) {
         return errors::Error{
             .errorCode = ErrorCode::NotFound,
@@ -65,7 +65,6 @@ errors::Error makeError(GError* error) {
         .errorMessage = std::make_shared<const std::string>(error->message),
         .detail = std::make_shared<const std::any>(error->code),
     };
-    g_error_free(error);
     return result;
 }
 
@@ -81,8 +80,9 @@ errors::Error save(const std::string& service, const std::string& user, const st
     const gboolean stored =
         secret_password_store_sync(&schema, SECRET_COLLECTION_DEFAULT, label.c_str(), value.c_str(),
             nullptr, &error, "service", service.c_str(), "username", user.c_str(), nullptr);
-    if (error != nullptr) {
-        return makeError(error);
+    const std::unique_ptr<GError, decltype(&g_error_free)> ownedError(error, &g_error_free);
+    if (ownedError) {
+        return makeError(ownedError.get());
     }
     if (stored == 0) {
         return errors::generic("Failed to store secret.");
@@ -96,10 +96,11 @@ std::expected<std::string, errors::Error> load(const std::string& service,
     GError* error = nullptr;
     gchar* rawSecret = secret_password_lookup_sync(&schema, nullptr, &error, "service",
         service.c_str(), "username", user.c_str(), nullptr);
+    const std::unique_ptr<GError, decltype(&g_error_free)> ownedError(error, &g_error_free);
     const std::unique_ptr<gchar, decltype(&secret_password_free)> ownedSecret(rawSecret,
         &secret_password_free);
-    if (error != nullptr || rawSecret == nullptr) {
-        return std::unexpected(makeError(error));
+    if (ownedError || rawSecret == nullptr) {
+        return std::unexpected(makeError(ownedError.get()));
     }
     return std::string(rawSecret);
 }
@@ -109,8 +110,9 @@ errors::Error remove(const std::string& service, const std::string& user) {
     GError* error = nullptr;
     const gboolean deleted = secret_password_clear_sync(&schema, nullptr, &error, "service",
         service.c_str(), "username", user.c_str(), nullptr);
-    if (error != nullptr || deleted == 0) {
-        return makeError(error);
+    const std::unique_ptr<GError, decltype(&g_error_free)> ownedError(error, &g_error_free);
+    if (ownedError || deleted == 0) {
+        return makeError(ownedError.get());
     }
     return {};
 }
@@ -118,7 +120,8 @@ errors::Error remove(const std::string& service, const std::string& user) {
 std::expected<bool, errors::Error> isAvailable() {
     GError* error = nullptr;
     SecretService* service = secret_service_get_sync(SECRET_SERVICE_NONE, nullptr, &error);
-    if (error != nullptr || service == nullptr) {
+    const std::unique_ptr<GError, decltype(&g_error_free)> ownedError(error, &g_error_free);
+    if (ownedError || service == nullptr) {
         if (service != nullptr) {
             g_object_unref(service);
         }
@@ -126,8 +129,8 @@ std::expected<bool, errors::Error> isAvailable() {
             .errorCode = ErrorCode::Unavailable,
             .errorMessage = std::make_shared<const std::string>("Secret Service unavailable"),
         };
-        if (error != nullptr) {
-            result = makeError(error);
+        if (ownedError) {
+            result = makeError(ownedError.get());
             result.errorCode = ErrorCode::Unavailable;
         }
         return std::unexpected(result);

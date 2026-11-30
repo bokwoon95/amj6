@@ -72,6 +72,7 @@
 - DO NOT declare or assign variables in conditions or control-statement initializer clauses. Use a separate statement, then check the value.
 - DO NOT use QuickJS-NG specific APIs. PREFER upstream writing upstream QuickJS-compatible code. Unless QuickJS-NG deliberately breaks compatibility with upstream QuickJS, in that case we have no choice but to follow how QuickJS-NG does it. DO NOT use QuickJS-NG-only helpers.
 - Avoid using `friend`.
+- Every acquired resource or published registration immediately produces an owning RAII object. Every ownership transfer is one encapsulated operation.
 
 ## JavaScript
 - JSDoc: Use () => Type, not { (): Type }, for plain function types.
@@ -122,6 +123,10 @@ Prioritize memory safety, defined behavior, and predictable failure over micro-o
 - Use `std::bit_cast` where its requirements are satisfied.
 - Avoid returning references or pointers to local objects.
 - Do not use `std::move` on objects that must retain their original value.
+- Represent every acquired resource and published registration with an RAII owner or rollback guard before the next potentially throwing operation.
+- Do not rely on reaching a later statement to erase registrations, release ownership, or otherwise restore correctness.
+- Encapsulate native ownership handoffs in small nonthrowing operations, completing all potentially throwing preparation beforehand.
+- For asynchronous operations, cleanup must preserve native storage until completion confirms it is safe to free; cancellation alone does not establish this.
 
 ### Arithmetic safety
 - Validate divisors before integer division or modulo; handle signed minimum divided by -1.
