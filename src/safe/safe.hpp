@@ -96,6 +96,12 @@ void print(std::ostream& out, std::span<const PrintArg> printArgs) noexcept;
 
 void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
 
+// Owns its payload, not the pointee of a raw-pointer payload. cast() checks only
+// the stored type, terminating on empty/mismatched storage; it cannot validate a
+// raw pointer's lifetime. Native callbacks must establish that an incoming void*
+// points to live Any storage before casting it. Payload moves/destruction must
+// not throw. Construction may allocate/throw; assign() instead reports allocation
+// failure without replacing the existing payload.
 class Any {
 public:
     Any() noexcept = default;
@@ -282,6 +288,12 @@ private:
     Borrower* next = nullptr;
 };
 
+// Tracks access without extending ownership. The owner must outlive every borrow;
+// resetting/destroying an owner with outstanding borrows terminates. Access through
+// get(), ->, or * also terminates when empty/moved-from; use bool to test presence.
+// Tracking does not protect escaped raw pointers/views, container invalidation,
+// external string_view/span storage, or data races. Do not retain a derived pointer
+// or view beyond the borrow that justifies it. Callers must serialize registration changes.
 template <typename T> class Borrowed {
 public:
     Borrowed() = default;
@@ -356,6 +368,11 @@ private:
 // Types without that customization are deleted normally. An optional void shutdown()
 // noexcept hook first stops registrations and releases internal borrows without
 // destroying the object. It must be idempotent and safe after partial initialization.
+// Resource types are not themselves owners: construct native resources through
+// their factories and keep them in Owned. Allocating owner constructors can throw;
+// failed adoption still invokes custom cleanup. shutdown() cannot justify freeing
+// external borrowers: they are checked after internal registrations are stopped.
+// Moves preserve object addresses. get(), ->, and * terminate when empty/moved-from.
 template <typename T> class Owned {
 public:
     // Non-owning native recovery metadata. Only retain its pointer in bindings

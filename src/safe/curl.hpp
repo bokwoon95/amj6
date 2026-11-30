@@ -18,6 +18,10 @@ const std::error_category& curlMErrorCategory() noexcept;
 // Never directly clean up nativeHandle or replace callback-data bindings. userData
 // remains alive through native cleanup; callbacks recover its Any under curl's
 // callback contract. Native resources must be created/owned through these factories.
+// Easy creation reserves CURLOPT_PRIVATE for &userData. When configuring other
+// data slots, install matching callbacks: curl's default I/O callbacks expect FILE*,
+// not Any*. A raw service/state pointer in userData is valid only during the native
+// registration's lifetime; close that registration before freeing its dependencies.
 struct CurlMultiHandle {
     CurlMultiHandle() noexcept = default;
     CurlMultiHandle(const CurlMultiHandle&) = delete;

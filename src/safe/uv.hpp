@@ -26,6 +26,10 @@ struct UvLoop {
     // Called automatically by Owned before borrower validation. Only drain after
     // services have stopped: every handle must be closing and all queued work
     // must be detached from JS. Never run application callbacks during teardown.
+    // Stop JS/native application execution before calling this on the owner thread.
+    // Foreign/raw requests must already be completed: draining is reserved for
+    // wrapper-managed handles and accounted work. Live registrations or outstanding
+    // external borrows are contract violations, not permission to free native memory.
     void shutdown() noexcept;
 
     uv_loop_t nativeHandle = {};
@@ -50,6 +54,10 @@ private:
 // access its userData afterward. Never overwrite nativeHandle.data or uv_close
 // the handle outside this ownership protocol. All operations require the loop's
 // owner thread. Native resources must be created/owned through these factories.
+// The self-pointer is not a tracked borrow: validity comes from libuv's callback
+// lifecycle. Application payloads retaining other services must use Borrowed<T>.
+// Closing an owner schedules deletion; UvLoop::shutdown drains these callbacks
+// before its owner validates the remaining loop borrows, including on unwind.
 struct UvTimerHandle {
     UvTimerHandle() noexcept = default;
     UvTimerHandle(const UvTimerHandle&) = delete;

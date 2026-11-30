@@ -12,9 +12,15 @@
 
 namespace amj::safe {
 
-// Opaque slots refer to Owned-managed recovery bindings, not self-borrows.
-// Only recover bindings from live wrapper-created native objects. userData must
-// not retain dependencies that require this resource to close before release.
+// Runtime/context opaque slots are reserved for Owned-managed recovery bindings,
+// not application data or self-borrows. Create native resources through these
+// factories; callbacks recover tracked context borrows with
+// Owned<QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)). Only do this for
+// live native objects with intact bindings, never arbitrary retained void* values.
+// Cleanup rejects new borrows before finalizers run and clears the context opaque
+// slot before releasing its native reference (QuickJS may retain internal refs).
+// Application storage belongs in userData, which must not retain self-borrows or
+// dependencies requiring this resource to close before they can be released.
 struct QuickJSRuntime {
     QuickJSRuntime() noexcept = default;
     QuickJSRuntime(const QuickJSRuntime&) = delete;
@@ -49,6 +55,12 @@ struct QuickJSContext {
     Any userData = {};
 };
 
+// Retains a tracked context borrow, including for callback-local values. Copies
+// duplicate the JS reference and borrow; release() transfers the JS reference and
+// ends this borrow. JS-owned carrier payloads must not retain context borrows:
+// context/runtime destruction may be needed to run their finalizers. Shut services
+// down while QuickJS lives, then finalize carriers before destroying services;
+// javascript::Runtime implements this order (see src/javascript/README.md).
 class QuickJSValue {
 public:
     QuickJSValue() noexcept = default;
