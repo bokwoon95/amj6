@@ -97,10 +97,8 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
             JS_ThrowOutOfMemory(jsContext);
             return nullptr;
         }
-        safe::QuickJSValue modulePrivateValue(
-            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-            JS_NewObjectProtoClass(jsContext, JS_NULL, consoleClassID)
-        );
+        safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
+            JS_NewObjectProtoClass(jsContext, JS_NULL, consoleClassID));
         if (JS_IsException(modulePrivateValue.get())) {
             return nullptr;
         }
@@ -118,18 +116,14 @@ JSModuleDef* createConsoleImplModule(JSContext* jsContext,
 
         JSModuleDef* jsModuleDef = JS_NewCModule(jsContext, "amj:console_impl",
             [](JSContext* jsContext, JSModuleDef* jsModuleDef) -> int {
-                const safe::QuickJSValue modulePrivateValue(
-                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                    JS_GetModulePrivateValue(jsContext, jsModuleDef)
-                );
+                const safe::QuickJSValue modulePrivateValue(safe::QuickJSContext::borrow(jsContext),
+                    JS_GetModulePrivateValue(jsContext, jsModuleDef));
                 if (JS_IsException(modulePrivateValue.get())) {
                     return -1;
                 }
                 JSValueConst functionData = modulePrivateValue.get();
-                safe::QuickJSValue function(
-                    safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                    JS_NewCFunctionData(jsContext, consoleWrite, 2, 0, 1, &functionData)
-                );
+                safe::QuickJSValue function(safe::QuickJSContext::borrow(jsContext),
+                    JS_NewCFunctionData(jsContext, consoleWrite, 2, 0, 1, &functionData));
                 if (JS_IsException(function.get())) {
                     return -1;
                 }

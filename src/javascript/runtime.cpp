@@ -19,8 +19,8 @@ void Runtime::shutdown() noexcept {
     }
     shuttingDown = true;
 
-    // Stop all registrations while QuickJS is still alive. Keep service objects
-    // alive: JS carrier finalizers still hold tracked borrows to them.
+    // Stop all registrations while QuickJS is still alive. Preserve deterministic
+    // finalization order; ConsoleSink's carrier still holds a tracked borrow.
     if (fetchClient) {
         fetchClient->shutdown();
     }

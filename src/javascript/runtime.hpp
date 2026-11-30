@@ -19,7 +19,8 @@ namespace this_thread = std::this_thread;
 // Own the entire native/JS lifetime in one place. Construct this empty object
 // before creating resources, then put each factory result directly in its field.
 // Exceptions during subsequent setup automatically tear down the populated fields
-// in dependency order; JS carriers cannot outlive their native services.
+// in dependency order. Service carriers are weak; ConsoleSink's borrowed carrier
+// is finalized before its owner is destroyed.
 //
 // Use and destroy on the constructing thread, outside JS/native callbacks. Stop
 // delivering application JS before shutdown. External JS values/borrows must end

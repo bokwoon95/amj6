@@ -2,7 +2,6 @@
 
 #include "javascript.hpp"
 #include "safe/quickjs.hpp"
-#include "safe/safe.hpp"
 
 #include <ada.h> // IWYU pragma: keep
 #include <ada/implementation.h>
@@ -300,10 +299,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         if (!JS_IsArray(entries)) {
             return JS_ThrowTypeError(jsContext, "queryStringify: arg0: entries not an array");
         }
-        const safe::QuickJSValue entriesLength(
-            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-            JS_GetPropertyStr(jsContext, entries, "length")
-        );
+        const safe::QuickJSValue entriesLength(safe::QuickJSContext::borrow(jsContext),
+            JS_GetPropertyStr(jsContext, entries, "length"));
         if (JS_IsException(entriesLength.get())) {
             return JS_EXCEPTION;
         }
@@ -322,10 +319,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
         std::size_t numBytes = 0;
         for (size_t index = 0; index < countSize; index++) {
             // Get entry array.
-            const safe::QuickJSValue entryJSValue(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                JS_GetPropertyUint32(jsContext, entries, static_cast<uint32_t>(index))
-            );
+            const safe::QuickJSValue entryJSValue(safe::QuickJSContext::borrow(jsContext),
+                JS_GetPropertyUint32(jsContext, entries, static_cast<uint32_t>(index)));
             if (JS_IsException(entryJSValue.get())) {
                 return JS_EXCEPTION;
             }
@@ -333,10 +328,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                 return JS_ThrowTypeError(jsContext,
                     "queryStringify: arg0: entries[%zu] not an array", index);
             }
-            const safe::QuickJSValue entryLength(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                JS_GetPropertyStr(jsContext, entryJSValue.get(), "length")
-            );
+            const safe::QuickJSValue entryLength(safe::QuickJSContext::borrow(jsContext),
+                JS_GetPropertyStr(jsContext, entryJSValue.get(), "length"));
             if (JS_IsException(entryLength.get())) {
                 return JS_EXCEPTION;
             }
@@ -351,10 +344,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get name string.
-            const safe::QuickJSValue nameJSValue(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                JS_GetPropertyUint32(jsContext, entryJSValue.get(), 0)
-            );
+            const safe::QuickJSValue nameJSValue(safe::QuickJSContext::borrow(jsContext),
+                JS_GetPropertyUint32(jsContext, entryJSValue.get(), 0));
             if (JS_IsException(nameJSValue.get())) {
                 return JS_EXCEPTION;
             }
@@ -372,10 +363,8 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
 
             // Get value string.
-            const safe::QuickJSValue valueJSValue(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext)),
-                JS_GetPropertyUint32(jsContext, entryJSValue.get(), 1)
-            );
+            const safe::QuickJSValue valueJSValue(safe::QuickJSContext::borrow(jsContext),
+                JS_GetPropertyUint32(jsContext, entryJSValue.get(), 1));
             if (JS_IsException(valueJSValue.get())) {
                 return JS_EXCEPTION;
             }

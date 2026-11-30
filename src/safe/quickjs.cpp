@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 #include <new>
+#include <optional>
 #include <source_location>
 #include <system_error>
 #include <utility>
@@ -19,8 +20,7 @@ namespace amj::safe {
 std::expected<Owned<QuickJSRuntime>, std::error_code> QuickJSRuntime::create() noexcept {
     try {
         Owned<QuickJSRuntime> quickJSRuntime(std::make_unique<QuickJSRuntime>());
-        const std::error_code errorCode =
-            quickJSRuntime->selfPtr.assign(quickJSRuntime.getBinding());
+        const std::error_code errorCode = quickJSRuntime->selfPtr.assign(quickJSRuntime.weak());
         if (errorCode) {
             return std::unexpected(errorCode);
         }
@@ -54,8 +54,7 @@ std::expected<Owned<QuickJSContext>, std::error_code>
 QuickJSContext::create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept {
     try {
         Owned<QuickJSContext> quickJSContext(std::make_unique<QuickJSContext>());
-        const std::error_code errorCode =
-            quickJSContext->selfPtr.assign(quickJSContext.getBinding());
+        const std::error_code errorCode = quickJSContext->selfPtr.assign(quickJSContext.weak());
         if (errorCode) {
             return std::unexpected(errorCode);
         }
@@ -86,6 +85,33 @@ void QuickJSContext::close(QuickJSContext* quickJSContext) noexcept {
         JS_FreeContext(quickJSContext->nativeHandle);
     }
     delete quickJSContext;
+}
+
+Borrowed<QuickJSContext> QuickJSContext::borrow(JSContext* jsContext) noexcept {
+    if (jsContext == nullptr || JS_GetContextOpaque(jsContext) == nullptr) {
+        print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                             ": missing QuickJS context weak reference\n"}));
+        printStackTrace(std::cerr, 1, 30);
+        std::terminate();
+    }
+    std::optional<Borrowed<QuickJSContext>> contextResult =
+        static_cast<const Any*>(JS_GetContextOpaque(jsContext))
+            ->cast<Weak<QuickJSContext>>()
+            .lock();
+    if (!contextResult.has_value()) {
+        print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                             ": expired or closing QuickJS context\n"}));
+        printStackTrace(std::cerr, 1, 30);
+        std::terminate();
+    }
+    try {
+        if (contextResult.value()->nativeHandle != jsContext) {
+            std::terminate(); // A different context's opaque slot was installed.
+        }
+        return std::move(contextResult.value());
+    } catch (...) {
+        std::terminate(); // Checked above; no exception may cross the native adapter.
+    }
 }
 
 QuickJSValue::~QuickJSValue() noexcept {

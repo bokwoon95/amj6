@@ -289,6 +289,9 @@ private:
     Borrower* next = nullptr;
 };
 
+template <typename T> class Owned;
+template <typename T> class Weak;
+
 // Tracks access without extending ownership. The owner must outlive every borrow;
 // resetting/destroying an owner with outstanding borrows terminates. Access through
 // get(), ->, or * also terminates when empty/moved-from; use bool to test presence.
@@ -299,8 +302,9 @@ template <typename T> class Borrowed {
 public:
     Borrowed() = default;
 
-    Borrowed(std::source_location sourceLocation, Borrower& previous, T* resource) noexcept
-        : borrower(sourceLocation, previous), resource(resource) {}
+    Borrowed(std::source_location sourceLocation, Borrower& previous,
+        typename Owned<T>::State* state) noexcept
+        : borrower(sourceLocation, previous), state(state) {}
 
     ~Borrowed() = default;
 
@@ -309,14 +313,14 @@ public:
     Borrowed& operator=(const Borrowed&) = delete;
 
     Borrowed(Borrowed&& other) noexcept
-        : borrower(std::move(other.borrower)), resource(other.resource) {}
+        : borrower(std::move(other.borrower)), state(std::exchange(other.state, nullptr)) {}
 
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
         }
         borrower = std::move(other.borrower);
-        resource = other.resource;
+        state = std::exchange(other.state, nullptr);
         return *this;
     }
 
@@ -326,7 +330,7 @@ public:
 
     void reset() noexcept {
         borrower.reset();
-        resource = nullptr;
+        state = nullptr;
     }
 
     [[nodiscard]] T* operator->() const noexcept {
@@ -339,32 +343,32 @@ public:
 
     [[nodiscard]] T*
     get(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (borrower.empty() || resource == nullptr) {
+        if (borrower.empty() || state == nullptr || state->resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": borrowed handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return resource;
+        return state->resource;
     }
 
     [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (borrower.empty() || resource == nullptr) {
+        if (borrower.empty() || state == nullptr || state->resource == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": borrowed handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<T>(sourceLocation, borrower, resource);
+        return Borrowed<T>(sourceLocation, borrower, state);
     }
+
+    [[nodiscard]] Weak<T> weak() const noexcept;
 
 private:
     mutable Borrower borrower = {};
-    T* resource = nullptr;
+    typename Owned<T>::State* state = nullptr;
 };
-
-template <typename T> class Weak;
 
 // Owns a stable object and separate stable lifetime state. Resource::close(Resource*)
 // may consume the allocation synchronously or defer its destruction; it must not throw.
@@ -379,8 +383,9 @@ template <typename T> class Weak;
 template <typename T> class Owned {
 private:
     // Only metadata is shared: the resource remains exclusively owned. Weak
-    // references observe this state without registering borrowers.
-    struct State {
+    // references observe this state without registering borrowers. The base lets
+    // Borrowed::weak() obtain a weak handle without storing a shared_ptr per borrow.
+    struct State : std::enable_shared_from_this<State> {
         T* resource = nullptr;
         mutable Borrower borrowers = {};
         bool closing = false;
@@ -388,6 +393,8 @@ private:
 
     // Weak needs lifetime state access without exposing it publicly.
     friend class Weak<T>;
+    // Borrowed shares state access without adding another pointer or refcount.
+    friend class Borrowed<T>;
 
 public:
     Owned() noexcept = default;
@@ -506,32 +513,7 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        return Borrowed<T>(sourceLocation, state->borrowers, resource.get());
-    }
-
-    // The native API must guarantee that its binding is still alive. This
-    // cannot validate an arbitrary dangling void*. Resource types do not borrow.
-    [[nodiscard]] static Borrowed<T> borrow(void* nativeData,
-        std::source_location sourceLocation = std::source_location::current()) noexcept {
-        if (nativeData == nullptr) {
-            print(std::cerr,
-                std::to_array<PrintArg>({sourceLocation, ": missing native ownership binding\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        State* state = static_cast<Any*>(nativeData)->cast<State*>();
-        if (state == nullptr || state->resource == nullptr || state->closing) {
-            print(std::cerr, std::to_array<PrintArg>({sourceLocation,
-                                 ": invalid or closing native ownership binding\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return Borrowed<T>(sourceLocation, state->borrowers, state->resource);
-    }
-
-    // For native callback recovery only, never an independently retained lifetime claim.
-    [[nodiscard]] State* getBinding() const noexcept {
-        return state.get();
+        return Borrowed<T>(sourceLocation, state->borrowers, state.get());
     }
 
 private:
@@ -551,12 +533,13 @@ public:
     explicit Weak(std::weak_ptr<typename Owned<T>::State> state) noexcept
         : state(std::move(state)) {}
 
-    [[nodiscard]] std::optional<Borrowed<T>> lock(std::source_location sourceLocation) const noexcept {
+    [[nodiscard]] std::optional<Borrowed<T>>
+    lock(std::source_location sourceLocation) const noexcept {
         const std::shared_ptr<typename Owned<T>::State> lockedState = state.lock();
         if (lockedState == nullptr || lockedState->closing || lockedState->resource == nullptr) {
             return std::nullopt;
         }
-        return Borrowed<T>(sourceLocation, lockedState->borrowers, lockedState->resource);
+        return Borrowed<T>(sourceLocation, lockedState->borrowers, lockedState.get());
     }
 
     // Supply source_location::current() explicitly to record the caller's borrow
@@ -575,6 +558,13 @@ private:
 
 template <typename T> Weak<T> Owned<T>::weak() const noexcept {
     return Weak<T>(state);
+}
+
+template <typename T> Weak<T> Borrowed<T>::weak() const noexcept {
+    if (borrower.empty() || state == nullptr) {
+        return Weak<T>();
+    }
+    return Weak<T>(state->weak_from_this());
 }
 
 } // namespace amj::safe

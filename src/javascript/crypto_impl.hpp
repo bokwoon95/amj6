@@ -32,10 +32,10 @@ namespace safe = amj::safe;
 // work and releases JS callbacks without invoking them; abandoned digest
 // Promises are not settled. Work is not canceled. Keep driving the borrowed
 // loop until queued work/completions finish before closing/destroying the loop.
-// Detached completions only free native storage and no longer borrow this owner
-// or its context, but retain their own loop borrow until completion. Shutdown
-// releases the service-level context/loop borrows. Keep this object alive through
-// context/runtime destruction for JS carrier finalization.
+// Work and JS carriers retain Weak<Crypto>, not permanent service borrows. Active
+// completions lock a tracked borrow. Detached completions only free native storage
+// but retain their own loop borrow until completion. Shutdown releases the
+// service-level context/loop borrows; expired JS carriers report an error.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 struct Crypto {
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
@@ -76,8 +76,8 @@ JSValue cryptoDigest(JSContext* jsContext, JSValueConst thisValue, int argc, JSV
     safe::Borrowed<Crypto> crypto);
 
 // Registers amj:crypto_impl. Call once per context before loading crypto.js.
-// Borrows crypto, including on failure; never deletes it. The host shuts it down
-// before freeing the context and keeps it alive through runtime destruction.
+// Stores Weak<Crypto>; never deletes it. The host shuts it down before freeing
+// the context; calls through expired carriers report a JS error.
 // Returns a context-owned module, or nullptr with a pending exception.
 JSModuleDef* createCryptoImplModule(JSContext* jsContext, safe::Borrowed<Crypto> crypto);
 

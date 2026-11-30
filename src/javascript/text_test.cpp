@@ -90,30 +90,25 @@ protected:
                 exceptionValue = JS_PromiseResult(jsContext, result.get());
             }
         }
-        const safe::QuickJSValue exception(
-            safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
-            exceptionValue
-        );
+        const safe::QuickJSValue exception(safe::QuickJSContext::borrow(exceptionContext),
+            exceptionValue);
         const std::optional<std::string> message = jsstring(exceptionContext, exception.get());
         std::string diagnostic = "JavaScript test failed";
         if (message.has_value()) {
             diagnostic += ": " + message.value();
         } else {
             const safe::QuickJSValue conversionException(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
-                JS_GetException(exceptionContext)
+                safe::QuickJSContext::borrow(exceptionContext), JS_GetException(exceptionContext)
             );
         }
         if (JS_IsObject(exception.get())) {
-            const safe::QuickJSValue stack(
-                safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(exceptionContext)),
-                JS_GetPropertyStr(exceptionContext, exception.get(), "stack")
-            );
+            const safe::QuickJSValue stack(safe::QuickJSContext::borrow(exceptionContext),
+                JS_GetPropertyStr(exceptionContext, exception.get(), "stack"));
             if (JS_IsException(stack.get())) {
-                const safe::QuickJSValue stackException(safe::Owned<safe::QuickJSContext>::borrow(
-                                                            JS_GetContextOpaque(exceptionContext)
-                                                        ),
-                    JS_GetException(exceptionContext));
+                const safe::QuickJSValue stackException(
+                    safe::QuickJSContext::borrow(exceptionContext),
+                    JS_GetException(exceptionContext)
+                );
             } else if (JS_IsString(stack.get())) {
                 const std::optional<std::string> stackText =
                     jsstring(exceptionContext, stack.get());
@@ -121,9 +116,7 @@ protected:
                     diagnostic += "\n" + stackText.value();
                 } else {
                     const safe::QuickJSValue conversionException(
-                        safe::Owned<safe::QuickJSContext>::borrow(
-                            JS_GetContextOpaque(exceptionContext)
-                        ),
+                        safe::QuickJSContext::borrow(exceptionContext),
                         JS_GetException(exceptionContext)
                     );
                 }

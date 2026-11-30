@@ -70,13 +70,15 @@ void UvLoop::shutdown() noexcept {
     }
     shuttingDown = true;
     bool hasOpenHandles = false;
-    uv_walk(&nativeHandle,
+    uv_walk(
+        &nativeHandle,
         [](uv_handle_t* uvHandle, void* argument) noexcept {
             if (uv_is_closing(uvHandle) == 0) {
                 *static_cast<bool*>(argument) = true;
             }
         },
-        &hasOpenHandles);
+        &hasOpenHandles
+    );
     if (hasOpenHandles || pendingWork != detachedWork) {
         print(std::cerr,
             std::to_array<PrintArg>({std::source_location::current(),

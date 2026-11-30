@@ -95,7 +95,7 @@ arbitrary cancellation thread.
 
 ## Ownership decision
 
-Use **host-owned native objects, borrowed module bindings, and explicit cleanup**.
+Use **host-owned native objects, weak service bindings, and explicit cleanup**.
 Pass each module its own dependency, not an unrestricted pointer to the entire
 backend host. A module's JS carrier must not delete a
 host-owned object.
@@ -103,24 +103,29 @@ host-owned object.
 Host-owned references to JS callbacks/Promise functions are external retained
 references. Release them explicitly during cleanup. Do not keep a JS-owned
 carrier's cycle-marking arrangement after changing ownership: for a carrier that
-only borrows the host-owned object, use `.gc_mark = nullptr`.
+only refers to the host-owned object, use `.gc_mark = nullptr`.
 
 QuickJS has no general module-cleanup operation. The host calls native cleanup
-methods itself. Registering a borrowed dependency does not extend its
-lifetime; keep the native object alive through JS finalization.
+methods itself. Timeout, crypto, and fetch registrations store `safe::Weak<Service>`
+in JS-owned `safe::Any` carriers and native callback payloads. Each invocation locks
+an active tracked borrow; expired JS carriers report errors and expired native
+callbacks do no service work. Permanent registrations do not borrow their owner.
+`safe::Owned<Service>` supplies stable allocations and private shared lifetime state;
+service types contain no borrower lists or borrow() methods. `Owned::weak()` and
+`Borrowed::weak()` create weak references without enlarging ordinary borrows or
+adding reference-count operations to their registration/unregistration.
 
-Console, timeout, crypto, and fetch use tracked borrowed bindings stored in
-JS-owned `safe::Any` carriers. `safe::Owned<Service>` supplies their stable
-allocations and borrower tracking; service types have no borrower lists or borrow()
-methods. Pass tracked borrows to module registration and service-dependent callbacks.
-`ConsoleSink` stores the native callback and has no asynchronous work to close;
-keep its owner alive until JS teardown finishes.
+Console retains a tracked `Borrowed<ConsoleSink>` because the sink has no context
+or callback-registration dependencies and forms no self-borrow cycle. Keep its
+owner alive until JS teardown finishes.
 
 All contexts must come from the `safe::QuickJSContext::create()` factory, which
 returns an owned resource. QuickJS runtime/context opaque slots are reserved for
-generic owner recovery bindings. Native callbacks use
-`safe::Owned<safe::QuickJSContext>::borrow(JS_GetContextOpaque(jsContext))` to
-construct tracked `QuickJSValue` objects; resources do not provide borrow() methods.
+embedded Any storage containing `Weak<QuickJSRuntime>` / `Weak<QuickJSContext>`.
+The typed native adapter `safe::QuickJSContext::borrow(jsContext)` locks that weak reference
+and validates the native context identity before returning a tracked borrow for
+`QuickJSValue`. Internal APIs can pass existing context borrows directly. No generic
+Owned native-recovery API or public lifetime-state pointer is exposed.
 Application storage is `quickJSContext->userData`; never overwrite the native
 opaque slot. JS-owned service carriers must not contain context borrows: their
 finalization may require resetting that context's owner.
@@ -160,16 +165,15 @@ All steps run on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_
    native-only completion cleanup. Close the host's `uv_async_t` command receiver
    and other persistent handles too; otherwise the loop remains alive and draining
    cannot finish. Storage must remain valid until the last callback using it
-   finishes. Closing libuv registrations releases application payloads and service
-   borrows immediately. Only native storage, self-recovery metadata, and loop borrows
+   finishes. Closing libuv registrations releases their weak application payloads
+   immediately. Only native storage, self-recovery metadata, and loop borrows
    survive until the close callbacks. Executing callbacks retain a local tracked
    service borrow until they return. Detached digest requests retain loop borrows
    until native-only completion cleanup. Do not execute application JS during this drain.
 4. **Destroy QuickJS.** Release remaining host-owned JS values, reset every
    `Owned<QuickJSContext>`, then the `Owned<QuickJSRuntime>`.
-   No external context/runtime borrowers may remain. Native objects borrowed by
-   JS carriers must still exist because
-   JS finalizers can run during this step.
+   No external context/runtime borrowers may remain. Weak service carriers can
+   finalize after their service expires; borrowed ConsoleSink must still exist.
 5. **Destroy the native C++ objects.** For example, reset the host's
    `Owned<Timeout>`, `Owned<Crypto>`, and `Owned<FetchClient>`.
    They have already been shut down: their destructors
@@ -193,7 +197,7 @@ not need to settle.
 
 Keep three responsibilities separate: `FetchRequest` is copied input,
 `FetchResponse` is the lightweight JS-owned handle, and `FetchState` is native
-operation storage owned by `FetchClient`. The response borrows the client and
+operation storage owned by `FetchClient`. The response weakly references the client and
 identifies its state by monotonically allocated `fetchStateID`. The state has no
 client back-pointer. Do not merge the state into the response and recreate
 mutually referential client/response types.
@@ -243,16 +247,16 @@ header/body callback data and `CURLOPT_PRIVATE`. The enclosing state owns the ea
 registration and closes it before releasing any callback-dependent storage, so
 this internal back-pointer is not a self-borrow cycle. Completion uses
 `CURLINFO_PRIVATE` with its historical `char**` output convention to recover the
-state and its ID. Multi registration userdata borrows the client. Libuv payloads
-borrow the client and, for polls, retain the socket value too.
+state and its ID. Multi and libuv registration payloads retain Weak<FetchClient>
+and, for polls, the socket value. Callbacks lock a tracked borrow before access.
 
 `FetchState::shutdown()` and `FetchClient::shutdown()` are idempotent, nonthrowing,
 and return void. Owned native resources use consuming, void, nonthrowing cleanup;
 failed native detachment/cleanup
 terminates rather than permitting dangling callbacks. Do not resume application
 JS after a pending native error. Owned::reset() first calls the nonthrowing
-shutdown() hook, releasing internal registration borrows. Independently retained
-JS carriers and active callback borrows must still be gone before owner destruction.
+shutdown() hook to stop registrations. Weak registration payloads do not obstruct
+borrower validation; active callback and external borrows still prevent destruction.
 
 Response close and deferred abandoned-state cleanup move Promise functions into
 locals before closing the state, then reject them with AbortError if no native
@@ -265,10 +269,10 @@ pending native close callbacks do not access a destroyed service.
 
 Client creation can install callback payloads directly using throwing Any(value)
 construction. On any later error or exception, Owned::reset() runs shutdown()
-before checking borrowers. Curl cleanup releases its callback borrows synchronously;
-UV close schedules closure and clears application payloads immediately. This breaks
-internal registration cycles without dropping tracking for external users. Factory
-rollback therefore needs no staged asyncData/timerData/multiData publication step.
+before checking borrowers. Curl cleanup stops native registrations; UV close
+schedules deferred deletion and clears application payloads immediately. Registration
+payloads are weak, avoiding self-borrow cycles while active callbacks remain tracked.
+Factory rollback needs no staged asyncData/timerData/multiData publication step.
 
 On paused-transfer resume failure, close only the easy registration, not the
 whole state: retained promises, buffered bytes, and the operation error still

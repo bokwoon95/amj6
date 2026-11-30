@@ -33,10 +33,11 @@ namespace safe = amj::safe;
 // shutdown() releases pending timers' JS values and starts native handle closure;
 // an executing callback keeps its local JS references until it returns.
 // shutdown() releases service-level context/loop borrows but does not run the
-// loop or wait for close callbacks. Closing timers releases service borrows
-// immediately; their native allocations retain only loop borrows until deletion.
+// loop or wait for close callbacks. Timer payloads retain Weak<Timeout>, not
+// self-borrows; executing callbacks lock tracked borrows until they return.
+// Their native allocations retain loop borrows until deferred deletion.
 // The host must call shutdown() while the context/runtime are alive, stop JS
-// execution, and keep this object alive through context/runtime destruction.
+// execution. Expired JS carriers cannot acquire another service borrow.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 // Finish native close callbacks before closing/destroying the loop.
 struct Timeout {
@@ -89,9 +90,9 @@ JSValue timeoutClear(JSContext* jsContext, JSValueConst thisValue, int argc, JSV
     safe::Borrowed<Timeout> timeout);
 
 // Registers amj:timeout_impl, exporting timeoutSet and timeoutClear. Call once
-// per context before loading timeout.js. Borrows timeout, including on failure;
-// never deletes it. The host shuts it down before freeing the context and keeps
-// it alive through runtime destruction. Returns a context-owned module, or
+// per context before loading timeout.js. Stores Weak<Timeout>; never deletes it.
+// The host shuts it down before freeing the context. Calls through expired
+// carriers report a JS error. Returns a context-owned module, or
 // nullptr with a pending exception.
 JSModuleDef* createTimeoutImplModule(JSContext* jsContext, safe::Borrowed<Timeout> timeout);
 
