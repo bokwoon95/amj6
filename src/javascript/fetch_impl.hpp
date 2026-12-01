@@ -97,8 +97,6 @@ struct FetchState {
 
     std::optional<safe::QuickJSPromise> responseReadPromise = {};
 
-    void shutdown() noexcept;
-
     static std::size_t curlHeaderFunction(char* buffer, std::size_t size, std::size_t nitems,
         void* userdata) noexcept;
 

@@ -368,10 +368,6 @@ std::optional<FetchRequest> FetchRequest::create(
 }
 
 FetchState::~FetchState() {
-    shutdown();
-}
-
-void FetchState::shutdown() noexcept {
     curlEasyHandle.reset();
     curl_slist_free_all(ownedCurlRequestHeaders);
     ownedCurlRequestHeaders = nullptr;
@@ -638,9 +634,6 @@ void FetchClient::shutdown() noexcept {
         return;
     }
     closed = true;
-    for (std::pair<const uint64_t, safe::Owned<FetchState>>& entry : fetchStateMap) {
-        entry.second->shutdown();
-    }
     fetchStateMap.clear();
     curlMultiHandle.reset();
     // Multi cleanup can invoke socket callbacks; release their dependencies last.
@@ -1071,7 +1064,6 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
                     std::move(fetchState->responseReadyPromise);
                 std::optional<safe::QuickJSPromise> responseReadPromise =
                     std::move(fetchState->responseReadPromise);
-                fetchState->shutdown();
                 fetchClient->fetchStateMap.erase(fetchStateID);
                 const JSPromiseStateEnum responseReadyPromiseState =
                     JS_PromiseState(quickJSContext->nativeHandle,
@@ -1579,7 +1571,6 @@ JSValue FetchResponse::close(JSContext* jsContext, JSValueConst thisValue, int /
             std::move(fetchState->responseReadyPromise);
         std::optional<safe::QuickJSPromise> responseReadPromise =
             std::move(fetchState->responseReadPromise);
-        fetchState->shutdown();
         fetchClient->fetchStateMap.erase(fetchStateID);
         if (fetchClient->pendingError->hasValue()) {
             return JS_ThrowInternalError(jsContext, "FetchResponse.close: native failure");

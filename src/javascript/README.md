@@ -259,8 +259,9 @@ cycle. Completion uses `CURLINFO_PRIVATE` with its historical `char**` output
 convention to retrieve the weak reference and lock the state. Multi and libuv registration payloads retain Weak<FetchClient>
 and, for polls, the socket value. Callbacks lock a tracked borrow before access.
 
-`FetchState::shutdown()` and `FetchClient::shutdown()` are idempotent, nonthrowing,
-and return void. Owned native resources use consuming, void, nonthrowing cleanup;
+`FetchState` cleans up in its destructor; erasing its owning map entry is sufficient.
+`FetchClient::shutdown()` is idempotent, nonthrowing, and returns void.
+Owned native resources use consuming, void, nonthrowing cleanup;
 failed native detachment/cleanup
 terminates rather than permitting dangling callbacks. Do not resume application
 JS after a pending native error. `Owned::reset()` prevents new weak locks and
