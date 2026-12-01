@@ -20,42 +20,6 @@
 
 namespace amj::safe {
 
-template <typename Cleanup> class [[nodiscard]] ScopeExit {
-    static_assert(std::is_nothrow_move_constructible_v<Cleanup>,
-        "ScopeExit cleanup must be nothrow move-constructible");
-    static_assert(std::is_nothrow_invocable_v<Cleanup&>, "ScopeExit cleanup must not throw");
-    static_assert(std::is_nothrow_destructible_v<Cleanup>,
-        "ScopeExit cleanup must be nothrow destructible");
-
-public:
-    explicit ScopeExit(Cleanup&& cleanup) noexcept : cleanup(std::move(cleanup)), active(true) {}
-
-    ~ScopeExit() noexcept {
-        if (active) {
-            cleanup();
-        }
-    }
-
-    ScopeExit(const ScopeExit&) = delete;
-
-    ScopeExit& operator=(const ScopeExit&) = delete;
-
-    ScopeExit(ScopeExit&& other) noexcept
-        : cleanup(std::move(other.cleanup)), active(std::exchange(other.active, false)) {}
-
-    ScopeExit& operator=(ScopeExit&&) = delete;
-
-    void release() noexcept {
-        active = false;
-    }
-
-private:
-    Cleanup cleanup = {};
-    bool active = false;
-};
-
-template <typename Cleanup> ScopeExit(Cleanup) -> ScopeExit<Cleanup>;
-
 struct PrintArg {
     explicit(false) PrintArg(std::string_view text) noexcept : value(text) {}
 
@@ -92,82 +56,6 @@ struct PrintArg {
 void print(std::ostream& out, std::span<const PrintArg> printArgs) noexcept;
 
 void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
-
-class Any {
-public:
-    Any() noexcept = default;
-
-    template <typename T>
-    explicit Any(T value) : state(std::make_unique<TypedState<T>>(std::move(value))) {
-        static_assert(std::is_nothrow_move_constructible_v<T>,
-            "Any payloads must be nothrow move-constructible");
-        static_assert(std::is_nothrow_destructible_v<T>,
-            "Any payloads must be nothrow destructible");
-    }
-
-    ~Any() = default;
-    Any(const Any&) = delete;
-    Any& operator=(const Any&) = delete;
-    Any(Any&&) noexcept = default;
-    Any& operator=(Any&&) noexcept = default;
-
-    [[nodiscard]] bool hasValue() const noexcept {
-        return state != nullptr;
-    }
-
-    template <typename T> [[nodiscard]] T& cast() noexcept {
-        if (state == nullptr) {
-            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                 ": Any.cast: storage is empty or moved-from\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        TypedState<T>* typedState = dynamic_cast<TypedState<T>*>(state.get());
-        if (typedState == nullptr) {
-            const State* actualState = state.get();
-            print(std::cerr,
-                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
-                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return typedState->value;
-    }
-
-    template <typename T> [[nodiscard]] const T& cast() const noexcept {
-        if (state == nullptr) {
-            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
-                                 ": Any.cast: storage is empty or moved-from\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        const TypedState<T>* typedState = dynamic_cast<const TypedState<T>*>(state.get());
-        if (typedState == nullptr) {
-            const State* actualState = state.get();
-            print(std::cerr,
-                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
-                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        return typedState->value;
-    }
-
-private:
-    struct State {
-        State() = default;
-        virtual ~State() = default;
-        State(const State&) = delete;
-        State& operator=(const State&) = delete;
-        State(State&&) = delete;
-        State& operator=(State&&) = delete;
-    };
-    template <typename T> struct TypedState : State {
-        explicit TypedState(T value) noexcept : value(std::move(value)) {}
-        T value = {};
-    };
-    std::unique_ptr<State> state = nullptr;
-};
 
 class Borrower {
     struct Iterator {
@@ -530,5 +418,117 @@ public:
 private:
     std::weak_ptr<typename Owned<T>::State> state = {};
 };
+
+class Any {
+public:
+    Any() noexcept = default;
+
+    template <typename T>
+    explicit Any(T value) : state(std::make_unique<TypedState<T>>(std::move(value))) {
+        static_assert(std::is_nothrow_move_constructible_v<T>,
+            "Any payloads must be nothrow move-constructible");
+        static_assert(std::is_nothrow_destructible_v<T>,
+            "Any payloads must be nothrow destructible");
+    }
+
+    ~Any() = default;
+    Any(const Any&) = delete;
+    Any& operator=(const Any&) = delete;
+    Any(Any&&) noexcept = default;
+    Any& operator=(Any&&) noexcept = default;
+
+    [[nodiscard]] bool hasValue() const noexcept {
+        return state != nullptr;
+    }
+
+    template <typename T> [[nodiscard]] T& cast() noexcept {
+        if (state == nullptr) {
+            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                                 ": Any.cast: storage is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        TypedState<T>* typedState = dynamic_cast<TypedState<T>*>(state.get());
+        if (typedState == nullptr) {
+            const State* actualState = state.get();
+            print(std::cerr,
+                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
+                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return typedState->value;
+    }
+
+    template <typename T> [[nodiscard]] const T& cast() const noexcept {
+        if (state == nullptr) {
+            print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
+                                 ": Any.cast: storage is empty or moved-from\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        const TypedState<T>* typedState = dynamic_cast<const TypedState<T>*>(state.get());
+        if (typedState == nullptr) {
+            const State* actualState = state.get();
+            print(std::cerr,
+                std::to_array<PrintArg>({std::source_location::current(), ": Any.cast: got ",
+                    typeid(*actualState).name(), ", want ", typeid(TypedState<T>).name(), "\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        return typedState->value;
+    }
+
+private:
+    struct State {
+        State() = default;
+        virtual ~State() = default;
+        State(const State&) = delete;
+        State& operator=(const State&) = delete;
+        State(State&&) = delete;
+        State& operator=(State&&) = delete;
+    };
+    template <typename T> struct TypedState : State {
+        explicit TypedState(T value) noexcept : value(std::move(value)) {}
+        T value = {};
+    };
+    std::unique_ptr<State> state = nullptr;
+};
+
+template <typename Cleanup> class [[nodiscard]] ScopeExit {
+    static_assert(std::is_nothrow_move_constructible_v<Cleanup>,
+        "ScopeExit cleanup must be nothrow move-constructible");
+    static_assert(std::is_nothrow_invocable_v<Cleanup&>, "ScopeExit cleanup must not throw");
+    static_assert(std::is_nothrow_destructible_v<Cleanup>,
+        "ScopeExit cleanup must be nothrow destructible");
+
+public:
+    explicit ScopeExit(Cleanup&& cleanup) noexcept : cleanup(std::move(cleanup)), active(true) {}
+
+    ~ScopeExit() noexcept {
+        if (active) {
+            cleanup();
+        }
+    }
+
+    ScopeExit(const ScopeExit&) = delete;
+
+    ScopeExit& operator=(const ScopeExit&) = delete;
+
+    ScopeExit(ScopeExit&& other) noexcept
+        : cleanup(std::move(other.cleanup)), active(std::exchange(other.active, false)) {}
+
+    ScopeExit& operator=(ScopeExit&&) = delete;
+
+    void release() noexcept {
+        active = false;
+    }
+
+private:
+    Cleanup cleanup = {};
+    bool active = false;
+};
+
+template <typename Cleanup> ScopeExit(Cleanup) -> ScopeExit<Cleanup>;
 
 } // namespace amj::safe
