@@ -254,7 +254,7 @@ public:
     [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         checkAlive(sourceLocation);
-        return Borrowed<T>(sourceLocation, state->borrowers, state.get());
+        return Borrowed<T>(sourceLocation, *state);
     }
 
     [[nodiscard]] Weak<T>
@@ -275,7 +275,7 @@ private:
 
     struct State : std::enable_shared_from_this<State> {
         T* resource = nullptr;
-        mutable Borrower borrowers = {};
+        Borrower borrowers = {};
         bool closing = false;
     };
     friend class Borrowed<T>; // Borrowed<T> needs access to Owned<T>::State.
@@ -288,9 +288,8 @@ template <typename T> class Borrowed {
 public:
     Borrowed() = default;
 
-    Borrowed(std::source_location sourceLocation, Borrower& previous,
-        typename Owned<T>::State* state) noexcept
-        : borrower(sourceLocation, previous), state(state) {}
+    Borrowed(std::source_location sourceLocation, typename Owned<T>::State& state) noexcept
+        : borrower(sourceLocation, state.borrowers), state(&state) {}
 
     ~Borrowed() = default;
     Borrowed(const Borrowed&) = delete;
@@ -307,7 +306,7 @@ public:
     }
 
     explicit operator bool() const noexcept {
-        return !borrower.empty();
+        return state != nullptr;
     }
 
     [[nodiscard]] T& operator*() const noexcept {
@@ -334,7 +333,7 @@ public:
     [[nodiscard]] Borrowed<T>
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         checkAlive(sourceLocation);
-        return Borrowed<T>(sourceLocation, borrower, state);
+        return Borrowed<T>(sourceLocation, *state);
     }
 
     [[nodiscard]] Weak<T>
@@ -345,7 +344,7 @@ public:
 
 private:
     void checkAlive(std::source_location sourceLocation) const noexcept {
-        if (borrower.empty() || state == nullptr || state->resource == nullptr) {
+        if (state == nullptr) {
             print(std::cerr, std::to_array<PrintArg>({sourceLocation,
                                  ": borrowed handle is empty or moved-from\n"}));
             printStackTrace(std::cerr, 2, 30);
@@ -353,7 +352,8 @@ private:
         }
     };
 
-    mutable Borrower borrower = {};
+    // A non-null state means this node is registered in that state's borrower list.
+    Borrower borrower = {};
     Owned<T>::State* state = nullptr;
 };
 
@@ -371,10 +371,10 @@ public:
     [[nodiscard]] std::optional<Borrowed<T>>
     lock(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         const std::shared_ptr<typename Owned<T>::State> lockedState = state.lock();
-        if (lockedState == nullptr || lockedState->closing || lockedState->resource == nullptr) {
+        if (lockedState == nullptr || lockedState->closing) {
             return std::nullopt;
         }
-        return Borrowed<T>(sourceLocation, lockedState->borrowers, lockedState.get());
+        return Borrowed<T>(sourceLocation, *lockedState);
     }
 
 private:

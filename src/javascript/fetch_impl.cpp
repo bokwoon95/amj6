@@ -728,9 +728,8 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         const safe::Owned<FetchState>& fetchState = fetchClient->fetchStateMap.at(fetchStateID);
         fetchState->fetchStateID = fetchStateID;
         fetchState->request = std::move(fetchRequest.value());
-        safe::Any userData(fetchState.weak());
         std::expected<safe::Owned<safe::CurlEasyHandle>, std::error_code> easyResult =
-            safe::CurlEasyHandle::create(std::move(userData));
+            safe::CurlEasyHandle::create(safe::Any(fetchState.weak()));
         if (!easyResult.has_value()) {
             throw std::runtime_error(easyResult.error().message());
         }
