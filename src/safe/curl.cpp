@@ -81,6 +81,8 @@ void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
             std::terminate();
         }
     }
+    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     delete curlMultiHandle;
 }
 
@@ -147,6 +149,8 @@ void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
     if (curlEasyHandle->nativeHandle != nullptr) {
         curl_easy_cleanup(curlEasyHandle->nativeHandle);
     }
+    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     delete curlEasyHandle;
 }
 

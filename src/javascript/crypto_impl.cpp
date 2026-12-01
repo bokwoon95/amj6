@@ -437,6 +437,9 @@ JSModuleDef* createCryptoImplModule(safe::Borrowed<safe::QuickJSContext> quickJS
             .class_name = "Crypto",
             .finalizer =
                 [](JSRuntime* /* jsRuntime */, JSValue value) noexcept {
+                    // attachOpaque() transfers the Any allocation to this JS object's finalizer.
+                    // Delete only the carrier; its payload does not own the host service.
+                    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
                     delete static_cast<safe::Any*>(JS_GetOpaque(value, JS_GetClassID(value)));
                 },
             .gc_mark = nullptr, // Callback references belong to the host-owned Crypto.

@@ -24,6 +24,7 @@ const std::error_category& curlMErrorCategory() noexcept;
 // registration's lifetime; close that registration before freeing its dependencies.
 struct CurlMultiHandle {
     CurlMultiHandle() noexcept = default;
+    ~CurlMultiHandle() = default;
     CurlMultiHandle(const CurlMultiHandle&) = delete;
     CurlMultiHandle& operator=(const CurlMultiHandle&) = delete;
     CurlMultiHandle(CurlMultiHandle&&) = delete;
@@ -39,6 +40,7 @@ struct CurlMultiHandle {
 
 struct CurlEasyHandle {
     CurlEasyHandle() noexcept = default;
+    ~CurlEasyHandle() = default;
     CurlEasyHandle(const CurlEasyHandle&) = delete;
     CurlEasyHandle& operator=(const CurlEasyHandle&) = delete;
     CurlEasyHandle(CurlEasyHandle&&) = delete;

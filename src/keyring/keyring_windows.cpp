@@ -75,6 +75,8 @@ struct LocalData {
     LocalData() = default;
     LocalData(const LocalData&) = delete;
     LocalData& operator=(const LocalData&) = delete;
+    LocalData(LocalData&&) = delete;
+    LocalData& operator=(LocalData&&) = delete;
 };
 
 errors::Error makeError(DWORD code) {

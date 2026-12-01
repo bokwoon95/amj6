@@ -15,6 +15,7 @@ const std::error_category& uvErrorCategory() noexcept;
 
 struct UvLoop {
     UvLoop() noexcept = default;
+    ~UvLoop() = default;
     UvLoop(const UvLoop&) = delete;
     UvLoop& operator=(const UvLoop&) = delete;
     UvLoop(UvLoop&&) = delete;
@@ -60,6 +61,7 @@ private:
 // before freeing native loop storage, including during exception unwinding.
 struct UvTimerHandle {
     UvTimerHandle() noexcept = default;
+    ~UvTimerHandle() = default;
     UvTimerHandle(const UvTimerHandle&) = delete;
     UvTimerHandle& operator=(const UvTimerHandle&) = delete;
     UvTimerHandle(UvTimerHandle&&) = delete;
@@ -81,6 +83,7 @@ private:
 
 struct UvPollHandle {
     UvPollHandle() noexcept = default;
+    ~UvPollHandle() = default;
     UvPollHandle(const UvPollHandle&) = delete;
     UvPollHandle& operator=(const UvPollHandle&) = delete;
     UvPollHandle(UvPollHandle&&) = delete;
@@ -102,6 +105,7 @@ private:
 
 struct UvAsyncHandle {
     UvAsyncHandle() noexcept = default;
+    ~UvAsyncHandle() = default;
     UvAsyncHandle(const UvAsyncHandle&) = delete;
     UvAsyncHandle& operator=(const UvAsyncHandle&) = delete;
     UvAsyncHandle(UvAsyncHandle&&) = delete;

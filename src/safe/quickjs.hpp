@@ -23,6 +23,7 @@ namespace amj::safe {
 // dependencies requiring this resource to close before they can be released.
 struct QuickJSRuntime {
     QuickJSRuntime() noexcept = default;
+    ~QuickJSRuntime() = default;
     QuickJSRuntime(const QuickJSRuntime&) = delete;
     QuickJSRuntime& operator=(const QuickJSRuntime&) = delete;
     QuickJSRuntime(QuickJSRuntime&&) = delete;
@@ -39,6 +40,7 @@ struct QuickJSRuntime {
 
 struct QuickJSContext {
     QuickJSContext() noexcept = default;
+    ~QuickJSContext() = default;
     QuickJSContext(const QuickJSContext&) = delete;
     QuickJSContext& operator=(const QuickJSContext&) = delete;
     QuickJSContext(QuickJSContext&&) = delete;
@@ -70,9 +72,8 @@ public:
     QuickJSValue() noexcept = default;
 
     QuickJSValue(Borrowed<QuickJSContext> quickJSContext, JSValue jsValue) noexcept
-        : jsValue(jsValue) {
-        std::ignore = quickJSContext.get(); // Make sure quickJSContext is valid.
-        this->quickJSContext = std::move(quickJSContext);
+        : quickJSContext(std::move(quickJSContext)), jsValue(jsValue) {
+        std::ignore = this->quickJSContext.get(); // Make sure quickJSContext is valid.
     };
 
     ~QuickJSValue() noexcept;

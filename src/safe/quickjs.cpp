@@ -44,6 +44,8 @@ void QuickJSRuntime::destroy(QuickJSRuntime* quickJSRuntime) noexcept {
     if (quickJSRuntime->nativeHandle != nullptr) {
         JS_FreeRuntime(quickJSRuntime->nativeHandle);
     }
+    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     delete quickJSRuntime;
 }
 
@@ -78,6 +80,8 @@ void QuickJSContext::destroy(QuickJSContext* quickJSContext) noexcept {
         JS_SetContextOpaque(quickJSContext->nativeHandle, nullptr);
         JS_FreeContext(quickJSContext->nativeHandle);
     }
+    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
+    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     delete quickJSContext;
 }
 

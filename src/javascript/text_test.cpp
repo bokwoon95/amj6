@@ -64,9 +64,12 @@ protected:
         } else {
             JSContext* jobContext = nullptr;
             int status = 0;
-            do {
+            while (true) {
                 status = JS_ExecutePendingJob(jsRuntime, &jobContext);
-            } while (status > 0);
+                if (status <= 0) {
+                    break;
+                }
+            }
             if (status < 0) {
                 if (jobContext == nullptr) {
                     return testing::AssertionFailure()

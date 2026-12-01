@@ -34,9 +34,12 @@ namespace this_thread = std::this_thread;
 
 namespace {
 
+// Class registration spans runtimes and threads; this mutex protects the mutable registry.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::mutex timeoutClassIDMutex = {};
+// Entries are added on registration and removed on runtime finalization, under the mutex.
 // Startup allocation failure may terminate.
-// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization, cppcoreguidelines-avoid-non-const-global-variables)
 std::map<JSRuntime*, JSClassID> timeoutClassIDMap = {};
 
 struct TimerData {
@@ -330,6 +333,9 @@ JSModuleDef* createTimeoutImplModule(safe::Borrowed<safe::QuickJSContext> quickJ
                 .class_name = "Timeout",
                 .finalizer =
                     [](JSRuntime* /* jsRuntime */, JSValue value) noexcept {
+                        // attachOpaque() transfers the Any allocation to this JS object's
+                        // finalizer. Delete only the carrier; its payload does not own the host
+                        // service. NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
                         delete static_cast<safe::Any*>(JS_GetOpaque(value, JS_GetClassID(value)));
                     },
                 .gc_mark = nullptr, // Callback references belong to the host-owned Timeout.

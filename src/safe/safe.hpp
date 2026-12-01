@@ -57,33 +57,34 @@ private:
 template <typename Cleanup> ScopeExit(Cleanup) -> ScopeExit<Cleanup>;
 
 struct PrintArg {
-    PrintArg(std::string_view text) noexcept : value(text) {}
+    explicit(false) PrintArg(std::string_view text) noexcept : value(text) {}
 
-    PrintArg(const char* text) noexcept
+    explicit(false) PrintArg(const char* text) noexcept
         : value(text == nullptr ? std::string_view() : std::string_view(text)) {}
 
-    PrintArg(const std::string& text) noexcept : value(std::string_view(text)) {}
+    explicit(false) PrintArg(const std::string& text) noexcept : value(std::string_view(text)) {}
 
-    PrintArg(bool boolean) noexcept : value(boolean) {}
+    explicit(false) PrintArg(bool boolean) noexcept : value(boolean) {}
 
     template <std::signed_integral T>
         requires(sizeof(T) <= sizeof(std::int64_t))
-    PrintArg(T number) noexcept : value(static_cast<std::int64_t>(number)) {}
+    explicit(false) PrintArg(T number) noexcept : value(static_cast<std::int64_t>(number)) {}
 
     template <std::unsigned_integral T>
         requires(sizeof(T) <= sizeof(std::uint64_t))
-    PrintArg(T number) noexcept : value(static_cast<std::uint64_t>(number)) {}
+    explicit(false) PrintArg(T number) noexcept : value(static_cast<std::uint64_t>(number)) {}
 
     template <std::floating_point T>
-    PrintArg(T number) noexcept : value(static_cast<long double>(number)) {}
+    explicit(false) PrintArg(T number) noexcept : value(static_cast<long double>(number)) {}
 
-    PrintArg(std::source_location sourceLocation) noexcept : value(sourceLocation) {}
+    explicit(false) PrintArg(std::source_location sourceLocation) noexcept
+        : value(sourceLocation) {}
 
-    PrintArg(std::error_code errorCode) noexcept : value(errorCode) {}
+    explicit(false) PrintArg(std::error_code errorCode) noexcept : value(errorCode) {}
 
     void print(std::ostream& out) const;
 
-    const std::variant<std::string_view, bool, std::int64_t, std::uint64_t, long double,
+    std::variant<std::string_view, bool, std::int64_t, std::uint64_t, long double,
         std::source_location, std::error_code>
         value = {};
 };
@@ -154,10 +155,15 @@ public:
 
 private:
     struct State {
+        State() = default;
         virtual ~State() = default;
+        State(const State&) = delete;
+        State& operator=(const State&) = delete;
+        State(State&&) = delete;
+        State& operator=(State&&) = delete;
     };
     template <typename T> struct TypedState : State {
-        TypedState(T value) noexcept : value(std::move(value)) {}
+        explicit TypedState(T value) noexcept : value(std::move(value)) {}
         T value = {};
     };
     std::unique_ptr<State> state = nullptr;

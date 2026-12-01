@@ -51,14 +51,18 @@ namespace {
 
 constexpr std::size_t bodyBufferLimit = 256U << 10U /* 256 KiB */;
 
+// Class registration spans runtimes and threads; this mutex protects the mutable registries.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::mutex classIDMutex = {};
 
+// Entries are added on registration and removed on runtime finalization, under the mutex.
 // Startup allocation failure may terminate.
-// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization, cppcoreguidelines-avoid-non-const-global-variables)
 std::map<const JSRuntime*, JSClassID> fetchClientClassIDMap = {};
 
+// Entries are added on registration and removed on runtime finalization, under the mutex.
 // Startup allocation failure may terminate.
-// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization, cppcoreguidelines-avoid-non-const-global-variables)
 std::map<const JSRuntime*, JSClassID> fetchResponseClassIDMap = {};
 
 } // namespace
@@ -582,6 +586,8 @@ FetchClient::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     }
     fetchClient->uvAsyncHandle = std::move(asyncResult.value());
     fetchClient->uvAsyncHandle->userData = safe::Any(fetchClient.weak());
+    // libuv requires converting concrete handles to its common handle type.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     uv_unref(reinterpret_cast<uv_handle_t*>(&fetchClient->uvAsyncHandle->nativeHandle));
     std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> timerResult =
         safe::UvTimerHandle::create(fetchClient->uvLoop.borrow(), {});
@@ -656,9 +662,13 @@ bool FetchClient::triggerPromiseSettlement() {
     if (!uvAsyncHandle) {
         std::terminate();
     }
+    // libuv requires converting concrete handles to its common handle type.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     uv_ref(reinterpret_cast<uv_handle_t*>(&uvAsyncHandle->nativeHandle));
     const int status = uv_async_send(&uvAsyncHandle->nativeHandle);
     if (status != 0) {
+        // libuv requires converting concrete handles to its common handle type.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         uv_unref(reinterpret_cast<uv_handle_t*>(&uvAsyncHandle->nativeHandle));
         if (!pendingError->hasValue()) {
             *pendingError = errors::code(status, safe::uvErrorCategory());
@@ -853,6 +863,9 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         } else if (fetchState->request.method != "GET") {
             const char* bodyBytes = "";
             if (!fetchState->request.body.empty()) {
+                // CURLOPT_POSTFIELDS expects a character pointer; char may alias byte storage.
+                // The explicit POSTFIELDSIZE_LARGE below preserves embedded null bytes.
+                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
                 bodyBytes = reinterpret_cast<const char*>(fetchState->request.body.data());
             }
             methodStatus = curl_easy_setopt(curlEasyHandle, CURLOPT_POSTFIELDS, bodyBytes);
@@ -982,6 +995,7 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
         // CURLINFO_PRIVATE's char** output carries our original Any address,
         // not character storage. Recover the pointer under that C API contract.
         std::optional<safe::Borrowed<FetchState>> stateResult =
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
             reinterpret_cast<safe::Any*>(privateData)->cast<safe::Weak<FetchState>>().lock();
         if (!stateResult.has_value()) {
             std::terminate();
@@ -992,8 +1006,11 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
             std::terminate();
         }
         fetchState->responseCurlTransferStatus = CurlTransferStatus::Completed;
-        if (curlMsg->data.result != CURLE_OK) {
-            fetchState->error = errors::code(curlMsg->data.result, safe::curlErrorCategory());
+        // CURLMSG_DONE was checked above, so result is the active member of libcurl's union.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-union-access)
+        const CURLcode transferStatus = curlMsg->data.result;
+        if (transferStatus != CURLE_OK) {
+            fetchState->error = errors::code(transferStatus, safe::curlErrorCategory());
         } else if (!fetchState->responseHeadersComplete) {
             fetchState->error = errors::message("HTTP response ended without final headers");
         }
@@ -1019,6 +1036,8 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
             return;
         }
         fetchClient = std::move(clientResult.value());
+        // libuv requires converting concrete handles to its common handle type.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         uv_unref(reinterpret_cast<uv_handle_t*>(uvAsyncHandle));
         // Another callback may have recorded an error earlier in this iteration.
         if (fetchClient->pendingError->hasValue()) {
@@ -1752,6 +1771,9 @@ JSModuleDef* createFetchImplModule(safe::Borrowed<safe::QuickJSContext> quickJSC
             .class_name = "FetchClient",
             .finalizer =
                 [](JSRuntime* /* jsRuntime */, JSValue value) noexcept {
+                    // attachOpaque() transfers the Any allocation to this JS object's finalizer.
+                    // Delete only the carrier; its payload does not own the host service.
+                    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
                     delete static_cast<safe::Any*>(JS_GetOpaque(value, JS_GetClassID(value)));
                 },
             .gc_mark = nullptr,
