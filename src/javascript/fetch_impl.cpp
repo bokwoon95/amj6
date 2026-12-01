@@ -67,11 +67,12 @@ std::map<const JSRuntime*, JSClassID> fetchResponseClassIDMap = {};
 
 } // namespace
 
-std::optional<FetchRequest>
-FetchRequest::create(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst jsValue) {
+std::optional<FetchRequest> FetchRequest::create(
+    safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst jsValueConst
+) {
     const std::string_view httpTokenChars =
         "!#$%&'*+-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ^_`abcdefghijklmnopqrstuvwxyz|~";
-    if (!JS_IsObject(jsValue)) {
+    if (!JS_IsObject(jsValueConst)) {
         JS_ThrowTypeError(quickJSContext->nativeHandle, "arg0: not an object");
         return std::nullopt;
     }
@@ -79,7 +80,7 @@ FetchRequest::create(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValu
 
     // Get method string.
     const safe::QuickJSValue methodJSValue(quickJSContext.borrow(),
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValue, "method"));
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "method"));
     if (JS_IsException(methodJSValue.get())) {
         return std::nullopt;
     }
@@ -107,7 +108,7 @@ FetchRequest::create(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValu
     // Get url string.
     const std::optional<std::string> url = jsToString(quickJSContext.borrow(),
         safe::QuickJSValue(quickJSContext.borrow(),
-            JS_GetPropertyStr(quickJSContext->nativeHandle, jsValue, "url"))
+            JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "url"))
             .get());
     if (!url.has_value()) {
         return std::nullopt;
@@ -134,7 +135,7 @@ FetchRequest::create(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValu
 
     // Get headers array.
     const safe::QuickJSValue headersJSValue(quickJSContext.borrow(),
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValue, "headers"));
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "headers"));
     if (JS_IsException(headersJSValue.get())) {
         return std::nullopt;
     }
@@ -287,7 +288,7 @@ FetchRequest::create(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValu
 
     // Get body string or byte array.
     const safe::QuickJSValue bodyJSValue(quickJSContext.borrow(),
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValue, "body"));
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "body"));
     if (JS_IsException(bodyJSValue.get())) {
         return std::nullopt;
     }
