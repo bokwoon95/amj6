@@ -393,7 +393,7 @@ public:
         } catch (...) {
             // This constructor has not completed, so ~Owned will not run.
             // Custom resources still need consuming cleanup on failure.
-            if constexpr (requires(T* resourcePointer) { T::destroy(resourcePointer); }) {
+            if constexpr (requires(T* resource) { T::destroy(resource); }) {
                 static_assert(noexcept(T::destroy(this->resource.get())));
                 static_assert(std::is_void_v<decltype(T::destroy(this->resource.get()))>);
                 T::destroy(this->resource.release());
@@ -443,7 +443,7 @@ public:
             printStackTrace(std::cerr, 1, 30);
             std::terminate();
         }
-        if constexpr (requires(T* resourcePointer) { T::destroy(resourcePointer); }) {
+        if constexpr (requires(T* resource) { T::destroy(resource); }) {
             static_assert(noexcept(T::destroy(resource.get())));
             static_assert(std::is_void_v<decltype(T::destroy(resource.get()))>);
             T::destroy(resource.release());
