@@ -248,18 +248,25 @@ is imposed. An invocation host must run libuv to drive fetch, timers, and digest
 
 `FetchState::curlEasyHandle` is a `safe::Owned<safe::CurlEasyHandle>` and
 `FetchClient::curlMultiHandle` is a `safe::Owned<safe::CurlMultiHandle>`. The state
-map holds `safe::Owned<FetchState>` entries. Easy resources track multi association. Direct curl calls still configure options, drive transfers,
-and read results; do not manually add/remove/clean up wrapped handles.
+map holds `safe::Owned<FetchState>` entries. Easy resources track multi association.
+Direct curl calls configure other options, drive transfers, and read results;
+do not manually add/remove/clean up wrapped handles or replace their request-storage bindings.
+`CurlEasyHandle::appendRequestHeader()` owns and binds the native header list.
+`setRequestBody()` moves the upload vector into the easy resource without copying
+its bytes; `CURLOPT_POSTFIELDS` borrows that resource's buffer. Configure storage
+before attachment, set the body once, and discard the handle on configuration failure.
+Consuming `destroy()` detaches and cleans up curl before freeing headers and deleting
+its buffer/userdata storage. FetchState has no request-storage cleanup ordering obligation.
 
 An easy registration contains `Any` holding `Weak<FetchState>`, shared by
 header/body callback data and `CURLOPT_PRIVATE`. Each callback locks a tracked
-borrow for its operation. The enclosing state owns the easy registration and
-closes it before releasing callback-dependent storage, without a self-borrow
-cycle. Completion uses `CURLINFO_PRIVATE` with its historical `char**` output
+borrow for its operation. State destruction prevents new weak locks before any
+of its members are destroyed. Native callback userdata belongs to the easy
+resource and survives native cleanup, without a self-borrow cycle. Completion uses `CURLINFO_PRIVATE` with its historical `char**` output
 convention to retrieve the weak reference and lock the state. Multi and libuv registration payloads retain Weak<FetchClient>
 and, for polls, the socket value. Callbacks lock a tracked borrow before access.
 
-`FetchState` cleans up in its destructor; erasing its owning map entry is sufficient.
+`FetchState` has a default destructor; erasing its owning map entry is sufficient.
 `FetchClient::shutdown()` is idempotent, nonthrowing, and returns void.
 Owned native resources use consuming, void, nonthrowing cleanup;
 failed native detachment/cleanup

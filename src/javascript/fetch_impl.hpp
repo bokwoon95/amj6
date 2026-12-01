@@ -51,7 +51,7 @@ struct FetchRequest {
 struct FetchState {
     FetchState() = default;
 
-    ~FetchState();
+    ~FetchState() = default;
     FetchState(const FetchState&) = delete;
     FetchState& operator=(const FetchState&) = delete;
     FetchState(FetchState&&) = delete;
@@ -66,8 +66,6 @@ struct FetchState {
     bool abandoned = false;
 
     // Request.
-
-    curl_slist* ownedCurlRequestHeaders = nullptr;
 
     FetchRequest request = {};
 

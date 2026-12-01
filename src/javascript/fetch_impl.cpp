@@ -15,7 +15,6 @@
 #include <curl/easy.h>
 #include <curl/header.h>
 #include <curl/multi.h>
-#include <curl/system.h>
 #include <quickjs.h>
 #include <uv.h>
 
@@ -365,14 +364,6 @@ std::optional<FetchRequest> FetchRequest::create(
         }
     }
     return fetchRequest;
-}
-
-FetchState::~FetchState() {
-    curlEasyHandle.reset();
-    curl_slist_free_all(ownedCurlRequestHeaders);
-    ownedCurlRequestHeaders = nullptr;
-    responseReadyPromise = {};
-    responseReadPromise = std::nullopt;
 }
 
 // Passed as CURLOPT_HEADERFUNCTION to read the response headers.
@@ -736,7 +727,7 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             safe::Owned<FetchState>(std::make_unique<FetchState>()));
         const safe::Owned<FetchState>& fetchState = fetchClient->fetchStateMap.at(fetchStateID);
         fetchState->fetchStateID = fetchStateID;
-        fetchState->request = fetchRequest.value();
+        fetchState->request = std::move(fetchRequest.value());
         safe::Any userData(fetchState.weak());
         std::expected<safe::Owned<safe::CurlEasyHandle>, std::error_code> easyResult =
             safe::CurlEasyHandle::create(std::move(userData));
@@ -760,22 +751,25 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             if (header.second.empty()) {
                 line = header.first + ";"; // Curl's syntax for an explicitly empty header.
             }
-            curl_slist* curlHeaders =
-                curl_slist_append(fetchState->ownedCurlRequestHeaders, line.c_str());
-            if (curlHeaders == nullptr) {
+            const std::error_code errorCode = fetchState->curlEasyHandle->appendRequestHeader(line);
+            if (errorCode == std::errc::not_enough_memory) {
                 throw std::bad_alloc();
             }
-            fetchState->ownedCurlRequestHeaders = curlHeaders;
+            if (errorCode) {
+                throw std::runtime_error(errorCode.message());
+            }
         }
         if (!hasContentType) {
             // POSTFIELDS otherwise invents application/x-www-form-urlencoded.
             // The JS facade supplies a content type for strings, but not bytes.
-            curl_slist* curlHeaders =
-                curl_slist_append(fetchState->ownedCurlRequestHeaders, "Content-Type:");
-            if (curlHeaders == nullptr) {
+            const std::error_code errorCode =
+                fetchState->curlEasyHandle->appendRequestHeader("Content-Type:");
+            if (errorCode == std::errc::not_enough_memory) {
                 throw std::bad_alloc();
             }
-            fetchState->ownedCurlRequestHeaders = curlHeaders;
+            if (errorCode) {
+                throw std::runtime_error(errorCode.message());
+            }
         }
         CURLcode curlCode =
             curl_easy_setopt(curlEasyHandle, CURLOPT_URL, fetchState->request.url.c_str());
@@ -826,11 +820,6 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         if (curlCode != CURLE_OK) {
             throw std::runtime_error(curl_easy_strerror(curlCode));
         }
-        curlCode = curl_easy_setopt(curlEasyHandle, CURLOPT_HTTPHEADER,
-            fetchState->ownedCurlRequestHeaders);
-        if (curlCode != CURLE_OK) {
-            throw std::runtime_error(curl_easy_strerror(curlCode));
-        }
         curlCode = curl_easy_setopt(curlEasyHandle, CURLOPT_HEADERDATA,
             &fetchState->curlEasyHandle->userData);
         if (curlCode != CURLE_OK) {
@@ -855,19 +844,12 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         if (fetchState->request.method == "HEAD") {
             methodStatus = curl_easy_setopt(curlEasyHandle, CURLOPT_NOBODY, 1L);
         } else if (fetchState->request.method != "GET") {
-            const char* bodyBytes = "";
-            if (!fetchState->request.body.empty()) {
-                // CURLOPT_POSTFIELDS expects a character pointer; char may alias byte storage.
-                // The explicit POSTFIELDSIZE_LARGE below preserves embedded null bytes.
-                // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-                bodyBytes = reinterpret_cast<const char*>(fetchState->request.body.data());
+            const std::error_code errorCode =
+                fetchState->curlEasyHandle->setRequestBody(std::move(fetchState->request.body));
+            if (errorCode) {
+                throw std::runtime_error(errorCode.message());
             }
-            methodStatus = curl_easy_setopt(curlEasyHandle, CURLOPT_POSTFIELDS, bodyBytes);
-            if (methodStatus == CURLE_OK) {
-                methodStatus = curl_easy_setopt(curlEasyHandle, CURLOPT_POSTFIELDSIZE_LARGE,
-                    static_cast<curl_off_t>(fetchState->request.body.size()));
-            }
-            if (methodStatus == CURLE_OK && fetchState->request.method != "POST") {
+            if (fetchState->request.method != "POST") {
                 methodStatus = curl_easy_setopt(curlEasyHandle, CURLOPT_CUSTOMREQUEST,
                     fetchState->request.method.c_str());
             }

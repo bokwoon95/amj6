@@ -5,8 +5,10 @@
 #include <curl/curl.h>
 #include <curl/easy.h>
 #include <curl/multi.h>
+#include <curl/system.h>
 
 #include <array>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <iostream>
@@ -16,6 +18,7 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace amj::safe {
 namespace {
@@ -138,6 +141,59 @@ std::error_code CurlEasyHandle::detach() noexcept {
     return {};
 }
 
+std::error_code CurlEasyHandle::appendRequestHeader(const std::string& header) noexcept {
+    if (nativeHandle == nullptr) {
+        return std::make_error_code(std::errc::invalid_argument);
+    }
+    if (curlMultiHandle) {
+        return std::make_error_code(std::errc::device_or_resource_busy);
+    }
+    curl_slist* requestHeaders = curl_slist_append(ownedRequestHeaders, header.c_str());
+    if (requestHeaders == nullptr) {
+        return std::make_error_code(std::errc::not_enough_memory);
+    }
+    // Commit native acquisition before any further operation. Even if binding
+    // fails, destroy() still owns and frees the entire list after curl cleanup.
+    ownedRequestHeaders = requestHeaders;
+    const CURLcode curlCode =
+        curl_easy_setopt(nativeHandle, CURLOPT_HTTPHEADER, ownedRequestHeaders);
+    if (curlCode != CURLE_OK) {
+        return std::error_code(static_cast<int>(curlCode), curlErrorCategory());
+    }
+    return {};
+}
+
+std::error_code CurlEasyHandle::setRequestBody(std::vector<uint8_t>&& requestBody) noexcept {
+    if (nativeHandle == nullptr || requestBodySet) {
+        return std::make_error_code(std::errc::invalid_argument);
+    }
+    if (curlMultiHandle) {
+        return std::make_error_code(std::errc::device_or_resource_busy);
+    }
+    if (!std::in_range<curl_off_t>(requestBody.size())) {
+        return std::make_error_code(std::errc::value_too_large);
+    }
+    // Own the allocation before publishing its address. Never replace it while
+    // curl can retain the old pointer, including after a failed configuration.
+    this->requestBody = std::move(requestBody);
+    requestBodySet = true;
+    const char* bodyBytes = ""; // A null pointer would select curl's read callback.
+    if (!this->requestBody.empty()) {
+        // CURLOPT_POSTFIELDS borrows character storage; char may alias byte storage.
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        bodyBytes = reinterpret_cast<const char*>(this->requestBody.data());
+    }
+    CURLcode curlCode = curl_easy_setopt(nativeHandle, CURLOPT_POSTFIELDSIZE_LARGE,
+        static_cast<curl_off_t>(this->requestBody.size()));
+    if (curlCode == CURLE_OK) {
+        curlCode = curl_easy_setopt(nativeHandle, CURLOPT_POSTFIELDS, bodyBytes);
+    }
+    if (curlCode != CURLE_OK) {
+        return std::error_code(static_cast<int>(curlCode), curlErrorCategory());
+    }
+    return {};
+}
+
 void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
     const std::error_code errorCode = curlEasyHandle->detach();
     if (errorCode) {
@@ -149,6 +205,9 @@ void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
     if (curlEasyHandle->nativeHandle != nullptr) {
         curl_easy_cleanup(curlEasyHandle->nativeHandle);
     }
+    // Curl borrows the list and upload buffer. End native access before freeing
+    // the list or deleting the wrapper (which destroys its buffer and userData).
+    curl_slist_free_all(curlEasyHandle->ownedRequestHeaders);
     // Owned transfers the wrapper to destroy(); native cleanup is complete above.
     // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
     delete curlEasyHandle;

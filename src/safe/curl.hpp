@@ -5,8 +5,11 @@
 #include <curl/curl.h>
 #include <curl/multi.h>
 
+#include <cstdint>
 #include <expected>
+#include <string>
 #include <system_error>
+#include <vector>
 
 namespace amj::safe {
 
@@ -55,9 +58,23 @@ struct CurlEasyHandle {
     [[nodiscard]] std::error_code attach(Borrowed<CurlMultiHandle> curlMultiHandle) noexcept;
     [[nodiscard]] std::error_code detach() noexcept;
 
+    // Configure request storage before attachment. Headers are copied into an
+    // owned native list; the upload buffer is moved, not copied. Set the body
+    // at most once and discard the handle after a configuration error. Storage
+    // remains alive through detach and native cleanup, regardless of member order.
+    // Do not set CURLOPT_HTTPHEADER/POSTFIELDS/POSTFIELDSIZE directly or reset
+    // the native handle: those bindings belong to these operations.
+    [[nodiscard]] std::error_code appendRequestHeader(const std::string& header) noexcept;
+    [[nodiscard]] std::error_code setRequestBody(std::vector<uint8_t>&& requestBody) noexcept;
+
     Borrowed<CurlMultiHandle> curlMultiHandle = {};
     CURL* nativeHandle = nullptr; // Owned; released by curl_easy_cleanup.
     Any userData = {};
+
+private:
+    curl_slist* ownedRequestHeaders = nullptr;
+    std::vector<uint8_t> requestBody = {};
+    bool requestBodySet = false;
 };
 
 } // namespace amj::safe
