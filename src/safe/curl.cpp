@@ -92,7 +92,7 @@ void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
 std::expected<Owned<CurlEasyHandle>, std::error_code>
 CurlEasyHandle::create(Any userData) noexcept {
     try {
-        // TODO: if we return an error, how does curlEasyHandle clean itself up? It seems that it
+        // TODO: if we return an error, how does CurlEasyHandle clean itself up? It seems that it
         // requires being wrapped in an Owned<T> just so that its destroy() function will be called.
         // If used by itself, CurlEasyHandle's destructor actually does nothing (default
         // destructor). That's bad. It has a ownedRequestHeaders field but its destructor doesn't do

@@ -114,6 +114,12 @@ add_library(amj_safe_curl STATIC src/safe/curl.cpp)
 list(APPEND amj_libraries amj_safe_curl)
 target_link_libraries(amj_safe_curl PUBLIC amj_safe CURL::libcurl)
 
+## == src/safe2 == ##
+
+add_library(amj_safe2 STATIC src/safe2/safe2.cpp)
+list(APPEND amj_libraries amj_safe2)
+target_link_libraries(amj_safe2 PUBLIC amj_safe $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
+
 ## == src/errors == ##
 
 add_library(amj_errors STATIC src/errors/errors.cpp)
