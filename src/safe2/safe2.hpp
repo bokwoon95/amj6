@@ -82,21 +82,21 @@ private:
     std::source_location sourceLocation = {};
 };
 
-// Runtime lifetime tracking; does not own or destroy the resource.
-// Lifetime operations, active borrows, and Weak::lock() are sequence-confined.
+// Runtime borrow tracking; does not own or destroy the resource.
+// BorrowTracker operations, active borrows, and Weak::lock() are sequence-confined.
 // Distinct weak handles can be copied or destroyed elsewhere after safe publication.
-template <typename Pointer> class Lifetime {
+template <typename Pointer> class BorrowTracker {
 public:
-    // The owner must close this lifetime before destroying or replacing the pointee.
-    explicit Lifetime(Pointer resource) noexcept : resource(resource) {}
+    // The owner must close this borrow tracker before destroying or replacing the pointee.
+    explicit BorrowTracker(Pointer resource) noexcept : resource(resource) {}
 
-    ~Lifetime() noexcept {
+    ~BorrowTracker() noexcept {
         close();
     }
-    Lifetime(const Lifetime&) = delete;
-    Lifetime& operator=(const Lifetime&) = delete;
-    Lifetime(Lifetime&&) = delete;
-    Lifetime& operator=(Lifetime&&) = delete;
+    BorrowTracker(const BorrowTracker&) = delete;
+    BorrowTracker& operator=(const BorrowTracker&) = delete;
+    BorrowTracker(BorrowTracker&&) = delete;
+    BorrowTracker& operator=(BorrowTracker&&) = delete;
 
     [[nodiscard]] Pointer get() const noexcept {
         return resource;
@@ -110,109 +110,109 @@ public:
     }
 
     // Only the first weak() allocates. If allocation fails, nothing was published.
-    [[nodiscard]] std::shared_ptr<Lifetime* const> weakFlag() {
+    [[nodiscard]] std::shared_ptr<BorrowTracker* const> weakFlag() {
         if (resource == nullptr) {
             std::terminate();
         }
-        if (flag == nullptr) {
-            flag = std::make_shared<Lifetime*>(this);
+        if (borrowTracker == nullptr) {
+            borrowTracker = std::make_shared<BorrowTracker*>(this);
         }
-        return flag;
+        return borrowTracker;
     }
 
     void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
         borrowers.checkEmpty(sourceLocation);
         resource = nullptr;
-        if (flag != nullptr) {
-            *flag = nullptr;
-            flag.reset();
+        if (borrowTracker != nullptr) {
+            *borrowTracker = nullptr;
+            borrowTracker.reset();
         }
     }
 
 private:
     Pointer resource = nullptr;
     Borrower borrowers = {};
-    // Shared ownership of the pointer slot, not of the lifetime it points to.
-    std::shared_ptr<Lifetime*> flag = nullptr;
+    // Shared ownership of the pointer slot, not of the borrow tracker it points to.
+    std::shared_ptr<BorrowTracker*> borrowTracker = nullptr;
 };
 
 template <typename T> class Weak;
 
-// A null lifetime means the handle has no registered borrower.
+// A null borrow tracker means the handle has no registered borrower.
 template <typename T> class Borrowed {
 public:
     Borrowed() noexcept = default;
 
-    Borrowed(Lifetime<decltype(std::declval<const T&>().get())>& lifetime,
+    Borrowed(BorrowTracker<decltype(std::declval<const T&>().get())>& borrowTracker,
         std::source_location sourceLocation) noexcept
-        : lifetime(&lifetime), borrower(lifetime.addBorrower(sourceLocation)) {}
+        : borrowTracker(&borrowTracker), borrower(borrowTracker.addBorrower(sourceLocation)) {}
 
     ~Borrowed() noexcept = default;
     Borrowed(const Borrowed&) = delete;
     Borrowed& operator=(const Borrowed&) = delete;
     Borrowed(Borrowed&& other) noexcept
-        : lifetime(std::exchange(other.lifetime, nullptr)), borrower(std::move(other.borrower)) {}
+        : borrowTracker(std::exchange(other.borrowTracker, nullptr)), borrower(std::move(other.borrower)) {}
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
         }
         borrower = std::move(other.borrower);
-        lifetime = std::exchange(other.lifetime, nullptr);
+        borrowTracker = std::exchange(other.borrowTracker, nullptr);
         return *this;
     }
 
     void reset() noexcept {
         borrower.reset();
-        lifetime = nullptr;
+        borrowTracker = nullptr;
     }
 
     explicit operator bool() const noexcept {
-        return lifetime != nullptr;
+        return borrowTracker != nullptr;
     }
     [[nodiscard]] decltype(std::declval<const T&>().get()) get() const noexcept {
-        if (lifetime == nullptr) {
+        if (borrowTracker == nullptr) {
             std::terminate();
         }
-        return lifetime->get();
+        return borrowTracker->get();
     }
     [[nodiscard]] Borrowed
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (lifetime == nullptr) {
+        if (borrowTracker == nullptr) {
             std::terminate();
         }
-        return Borrowed(*lifetime, sourceLocation);
+        return Borrowed(*borrowTracker, sourceLocation);
     }
     [[nodiscard]] Weak<T> weak() const {
-        if (lifetime == nullptr) {
+        if (borrowTracker == nullptr) {
             std::terminate();
         }
-        return Weak<T>(*lifetime);
+        return Weak<T>(*borrowTracker);
     }
 
 private:
-    Lifetime<decltype(std::declval<const T&>().get())>* lifetime = nullptr;
+    BorrowTracker<decltype(std::declval<const T&>().get())>* borrowTracker = nullptr;
     Borrower borrower = {};
 };
 
 template <typename T> class Weak {
 public:
     Weak() noexcept = default;
-    explicit Weak(Lifetime<decltype(std::declval<const T&>().get())>& lifetime)
-        : flag(lifetime.weakFlag()) {}
+    explicit Weak(BorrowTracker<decltype(std::declval<const T&>().get())>& borrowTracker)
+        : borrowTracker(borrowTracker.weakFlag()) {}
 
     [[nodiscard]] std::optional<Borrowed<T>>
     lock(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (flag == nullptr || *flag == nullptr) {
+        if (borrowTracker == nullptr || *borrowTracker == nullptr) {
             return std::nullopt;
         }
-        return Borrowed<T>(**flag, sourceLocation);
+        return Borrowed<T>(**borrowTracker, sourceLocation);
     }
     void reset() noexcept {
-        flag.reset();
+        borrowTracker.reset();
     }
 
 private:
-    std::shared_ptr<Lifetime<decltype(std::declval<const T&>().get())>* const> flag = nullptr;
+    std::shared_ptr<BorrowTracker<decltype(std::declval<const T&>().get())>* const> borrowTracker = nullptr;
 };
 
 // Sequence-confined owner. Drain timer close callbacks before closing the loop.
@@ -259,21 +259,21 @@ public:
         if (state == nullptr) {
             std::terminate();
         }
-        return Borrowed<UvLoop>(state->lifetime, sourceLocation);
+        return Borrowed<UvLoop>(state->borrowTracker, sourceLocation);
     }
 
     [[nodiscard]] Weak<UvLoop> weak() const {
         if (state == nullptr) {
             std::terminate();
         }
-        return Weak<UvLoop>(state->lifetime);
+        return Weak<UvLoop>(state->borrowTracker);
     }
 
     void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
         if (state == nullptr) {
             return;
         }
-        state->lifetime.close(sourceLocation);
+        state->borrowTracker.close(sourceLocation);
         const int status = uv_loop_close(&state->nativeHandle);
         if (status != 0) {
             safe::print(std::cerr, std::to_array<safe::PrintArg>({sourceLocation,
@@ -288,7 +288,7 @@ private:
     UvLoop() noexcept = default;
     struct State {
         uv_loop_t nativeHandle = {};
-        Lifetime<uv_loop_t*> lifetime = Lifetime<uv_loop_t*>(&nativeHandle);
+        BorrowTracker<uv_loop_t*> borrowTracker = BorrowTracker<uv_loop_t*>(&nativeHandle);
     };
     std::unique_ptr<State> state = nullptr;
 };
@@ -343,21 +343,21 @@ public:
         if (state == nullptr) {
             std::terminate();
         }
-        return Borrowed<UvTimerHandle>(state->lifetime, sourceLocation);
+        return Borrowed<UvTimerHandle>(state->borrowTracker, sourceLocation);
     }
 
     [[nodiscard]] Weak<UvTimerHandle> weak() const {
         if (state == nullptr) {
             std::terminate();
         }
-        return Weak<UvTimerHandle>(state->lifetime);
+        return Weak<UvTimerHandle>(state->borrowTracker);
     }
 
     void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
         if (state == nullptr) {
             return;
         }
-        state->lifetime.close(sourceLocation);
+        state->borrowTracker.close(sourceLocation);
         // libuv accepts concrete handles through its common handle type.
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         uv_handle_t* nativeHandle = reinterpret_cast<uv_handle_t*>(&state->nativeHandle);
@@ -373,7 +373,7 @@ private:
     struct State {
         Borrowed<UvLoop> uvLoop = {};
         uv_timer_t nativeHandle = {};
-        Lifetime<uv_timer_t*> lifetime = Lifetime<uv_timer_t*>(&nativeHandle);
+        BorrowTracker<uv_timer_t*> borrowTracker = BorrowTracker<uv_timer_t*>(&nativeHandle);
     };
     std::unique_ptr<State> state = nullptr;
 };

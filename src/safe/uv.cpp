@@ -171,7 +171,9 @@ void UvTimerHandle::destroy(UvTimerHandle* uvTimerHandle) noexcept {
     uvTimerHandle->userData = Any();
 }
 
+// uv.h provides uv_os_sock_t through its platform-specific headers.
 std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowed<UvLoop> uvLoop,
+    // NOLINTNEXTLINE(misc-include-cleaner)
     uv_os_sock_t socket, Any userData) noexcept {
     try {
         Owned<UvPollHandle> uvPollHandle(std::make_unique<UvPollHandle>());
@@ -188,6 +190,8 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
     }
 }
 
+// uv.h provides uv_os_sock_t through its platform-specific headers.
+// NOLINTNEXTLINE(misc-include-cleaner)
 int UvPollHandle::initialize(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket) noexcept {
     if (!uvLoop->initialized || uvLoop->shuttingDown ||
         this_thread::get_id() != uvLoop->ownerThreadID) {
