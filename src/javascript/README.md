@@ -114,7 +114,8 @@ callbacks do no service work. Permanent registrations do not borrow their owner.
 `safe::Owned<Service>` keeps each service at a stable address. Its embedded
 `safe::BorrowTracker<Service>` tracks active borrows without allocations or
 reference counting. Only the first `Owned::weak()` or `Borrowed::weak()` allocates
-a shared pointer to the service's address. Owner reset clears that address before
+a slot holding the service's address. The tracker owns the slot via `std::shared_ptr`;
+each weak handle observes it via `std::weak_ptr`. Owner reset releases the slot before
 native cleanup, so later `Weak::lock()` calls fail even if deletion is deferred.
 
 Console retains a tracked `Borrowed<ConsoleSink>` because the sink has no context

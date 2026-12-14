@@ -118,10 +118,7 @@ private:
         }
         closing = true;
         borrowers.checkEmpty(sourceLocation);
-        if (weakResource != nullptr) {
-            *weakResource = nullptr;
-            weakResource.reset();
-        }
+        weakResource.reset();
     }
 
     [[nodiscard]] Borrower addBorrower(std::source_location sourceLocation) noexcept {
@@ -134,9 +131,9 @@ private:
         return Borrower(sourceLocation, borrowers);
     }
 
-    // Only the first weak reference allocates. The shared object is a nullable
-    // pointer, not the resource. It can safely outlive both T and this tracker.
-    [[nodiscard]] std::shared_ptr<T* const> weakPointer(T& resource) {
+    // Only the first weak reference allocates. The tracker owns the pointer
+    // slot, not T. Releasing the slot expires all weak handles.
+    [[nodiscard]] std::weak_ptr<T* const> weakPointer(T& resource) {
         if (closing || &resource.borrowTracker != this) {
             std::terminate();
         }
@@ -306,14 +303,15 @@ public:
 
     [[nodiscard]] std::optional<Borrowed<T>>
     lock(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (weakResource == nullptr || *weakResource == nullptr) {
+        const std::shared_ptr<T* const> resource = weakResource.lock();
+        if (resource == nullptr) {
             return std::nullopt;
         }
-        return std::optional<Borrowed<T>>(std::in_place, **weakResource, sourceLocation);
+        return std::optional<Borrowed<T>>(std::in_place, **resource, sourceLocation);
     }
 
 private:
-    std::shared_ptr<T* const> weakResource = nullptr;
+    std::weak_ptr<T* const> weakResource = {};
 };
 
 class Any {
