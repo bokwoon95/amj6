@@ -41,14 +41,23 @@ namespace {
 
 struct DigestWork {
     uv_work_t uvWork = {};
+
     safe::Weak<Crypto> crypto = {}; // Only read/written on the owner thread.
+
     bool detached = false;
+
     safe::Weak<safe::UvLoop> uvLoop = {}; // Native completion owns only the work storage.
+
     const EVP_MD* digestType = nullptr;
+
     std::vector<uint8_t> input = {};
+
     std::array<unsigned char, EVP_MAX_MD_SIZE> output = {};
+
     unsigned int outputLength = 0;
+
     int digestStatus = 0;
+
     unsigned long opensslError = 0;
 };
 

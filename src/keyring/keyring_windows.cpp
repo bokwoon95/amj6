@@ -64,7 +64,7 @@ constexpr std::size_t maxEncryptedSize =
 // DPAPI owns these allocations. Wipe decrypted material before releasing it,
 // including when constructing the returned std::string throws.
 struct LocalData {
-    DATA_BLOB blob = {};
+    LocalData() = default;
 
     ~LocalData() {
         if (blob.pbData != nullptr) {
@@ -72,11 +72,12 @@ struct LocalData {
             LocalFree(blob.pbData);
         }
     }
-    LocalData() = default;
     LocalData(const LocalData&) = delete;
     LocalData& operator=(const LocalData&) = delete;
     LocalData(LocalData&&) = delete;
     LocalData& operator=(LocalData&&) = delete;
+
+    DATA_BLOB blob = {};
 };
 
 errors::Error makeError(DWORD code) {

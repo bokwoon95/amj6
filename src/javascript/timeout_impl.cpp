@@ -44,6 +44,7 @@ std::map<JSRuntime*, JSClassID> timeoutClassIDMap = {};
 
 struct TimerData {
     safe::Weak<Timeout> timeout = {};
+
     int32_t timerID = 0;
 };
 
@@ -365,8 +366,10 @@ JSModuleDef* createTimeoutImplModule(safe::Borrowed<safe::QuickJSContext> quickJ
         // Define the function entries to register.
         struct FunctionEntry {
             const char* name = nullptr;
+
             JSValue (*function)(safe::Borrowed<safe::QuickJSContext>, JSValueConst, int,
                 JSValueConst*, safe::Borrowed<Timeout>) = nullptr;
+
             int argc = 0;
         };
         static const std::vector<FunctionEntry> functionEntries = {

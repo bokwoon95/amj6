@@ -25,17 +25,8 @@ namespace this_thread = std::this_thread;
 // before shutdown, and host-specific handles must already have been closed.
 // Do not move resources out or resume execution after shutdown.
 struct Runtime {
-    // FetchClient borrows this error storage, which outlives all owned resources.
-    safe::Owned<PendingError> pendingError = {};
-    safe::Owned<safe::UvLoop> uvLoop = {};
-    safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
-    safe::Owned<safe::QuickJSContext> quickJSContext = {};
-    safe::Owned<ConsoleSink> consoleSink = {};
-    safe::Owned<Timeout> timeout = {};
-    safe::Owned<Crypto> crypto = {};
-    safe::Owned<FetchClient> fetchClient = {};
-
     Runtime();
+
     ~Runtime() noexcept;
     Runtime(const Runtime&) = delete;
     Runtime& operator=(const Runtime&) = delete;
@@ -46,8 +37,26 @@ struct Runtime {
     // JS or discard pendingError; waits for native-only deferred cleanup.
     void shutdown() noexcept;
 
+    // FetchClient borrows this error storage, which outlives all owned resources.
+    safe::Owned<PendingError> pendingError = {};
+
+    safe::Owned<safe::UvLoop> uvLoop = {};
+
+    safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
+
+    safe::Owned<safe::QuickJSContext> quickJSContext = {};
+
+    safe::Owned<ConsoleSink> consoleSink = {};
+
+    safe::Owned<Timeout> timeout = {};
+
+    safe::Owned<Crypto> crypto = {};
+
+    safe::Owned<FetchClient> fetchClient = {};
+
 private:
     std::thread::id ownerThreadID = {};
+
     bool shuttingDown = false;
 };
 

@@ -42,10 +42,6 @@ TEST(KeyringErrors, CodesHaveStableCategoryAndMessages) {
 
 class KeyringIntegration : public testing::Test {
 protected:
-    std::string service = "";
-    std::vector<std::string> services = {};
-    const std::array<std::string, 2> users = {"test-user", "test-user-\xE7\x94\xA8\xE6\x88\xB7"};
-
     void SetUp() override {
         std::random_device randomDevice;
         service = "amj.keyring.tests." +
@@ -86,6 +82,12 @@ protected:
             }
         }
     }
+
+    std::string service = "";
+
+    std::vector<std::string> services = {};
+
+    const std::array<std::string, 2> users = {"test-user", "test-user-\xE7\x94\xA8\xE6\x88\xB7"};
 };
 
 TEST_F(KeyringIntegration, MissingEntriesReportNotFound) {

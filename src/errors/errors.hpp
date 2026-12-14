@@ -24,16 +24,6 @@ enum class ErrorCode : std::uint8_t {
 // Default construction and copying do not allocate. Creating optional payloads may allocate.
 // Treat published errors and their cause chains as immutable and acyclic.
 struct Error {
-    std::error_code errorCode = {};
-    std::exception_ptr exceptionPtr = nullptr;
-    std::shared_ptr<const std::string> errorMessage = nullptr;
-    std::shared_ptr<const std::any> detail = nullptr;
-    std::shared_ptr<const Error> cause = nullptr;
-
-    // (file, line, description); null unless explicitly captured.
-    std::shared_ptr<const std::vector<std::tuple<std::string, std::uint_least32_t, std::string>>>
-        stacktrace = nullptr;
-
     [[nodiscard]] bool hasValue() const noexcept {
         return errorCode.value() != 0 || exceptionPtr != nullptr;
     }
@@ -46,6 +36,20 @@ struct Error {
 
     // Includes contextual messages, underlying failures, and any captured trace.
     [[nodiscard]] std::string toString() const;
+
+    std::error_code errorCode = {};
+
+    std::exception_ptr exceptionPtr = nullptr;
+
+    std::shared_ptr<const std::string> errorMessage = nullptr;
+
+    std::shared_ptr<const std::any> detail = nullptr;
+
+    std::shared_ptr<const Error> cause = nullptr;
+
+    // (file, line, description); null unless explicitly captured.
+    std::shared_ptr<const std::vector<std::tuple<std::string, std::uint_least32_t, std::string>>>
+        stacktrace = nullptr;
 };
 
 template <typename T>

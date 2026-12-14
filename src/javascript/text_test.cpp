@@ -20,10 +20,6 @@ namespace {
 
 class TextTest : public testing::Test {
 protected:
-    safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
-    safe::Owned<safe::QuickJSContext> quickJSContext = {};
-    std::string textSource = "";
-
     void SetUp() override {
         std::expected<safe::Owned<safe::QuickJSRuntime>, std::error_code> runtimeResult =
             safe::QuickJSRuntime::create();
@@ -126,6 +122,12 @@ protected:
         }
         return testing::AssertionFailure() << diagnostic;
     }
+
+    safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
+
+    safe::Owned<safe::QuickJSContext> quickJSContext = {};
+
+    std::string textSource = "";
 };
 
 TEST_F(TextTest, EncoderDefaultsAndCoercion) {

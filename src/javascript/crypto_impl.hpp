@@ -38,20 +38,13 @@ namespace safe = amj::safe;
 // service-level context/loop borrows; expired JS carriers report an error.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 struct Crypto {
-    safe::BorrowTracker<Crypto> borrowTracker = {};
-    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
-    safe::Borrowed<safe::UvLoop> uvLoop = {};
-    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
-    std::thread::id ownerThreadID = {};
-    std::map<uv_work_t*, safe::QuickJSValue> pendingDigests =
-        {}; // Host-owned JS references; released on completion/shutdown.
-    bool shuttingDown = false;
-
     Crypto() = default;
+
     // Validation failures are returned; allocation exceptions propagate.
     static std::expected<safe::Owned<Crypto>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
         std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
+
     ~Crypto();
     Crypto(const Crypto&) = delete;
     Crypto& operator=(const Crypto&) = delete;
@@ -62,6 +55,21 @@ struct Crypto {
     // Later calls are safe after QuickJS destruction. Does not run JS or alter
     // pending exceptions. Permanently rejects new digest requests.
     void shutdown() noexcept;
+
+    safe::BorrowTracker<Crypto> borrowTracker = {};
+
+    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
+
+    safe::Borrowed<safe::UvLoop> uvLoop = {};
+
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
+
+    std::thread::id ownerThreadID = {};
+
+    std::map<uv_work_t*, safe::QuickJSValue> pendingDigests =
+        {}; // Host-owned JS references; released on completion/shutdown.
+
+    bool shuttingDown = false;
 };
 
 // Fills an integer typed array synchronously using uv_random(), without a loop.

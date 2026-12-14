@@ -61,7 +61,9 @@ void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept;
 class Borrower {
 public:
     Borrower() noexcept;
+
     Borrower(std::source_location sourceLocation, Borrower& previous) noexcept;
+
     ~Borrower() noexcept;
     Borrower(const Borrower&) = delete;
     Borrower& operator=(const Borrower&) = delete;
@@ -69,19 +71,27 @@ public:
     Borrower& operator=(Borrower&& other) noexcept;
 
     void reset() noexcept;
+
     void checkEmpty(std::source_location sourceLocation) const noexcept;
 
 private:
     std::source_location sourceLocation = {};
+
     Borrower* previous = nullptr;
+
     Borrower* next = nullptr;
 };
+
+template <typename T> class Owned;
+template <typename T> class Borrowed;
+template <typename T> class Weak;
 
 // Embed as T::borrowTracker. Registration, weak locking, and destruction must be
 // serialized. Distinct Weak handles may be copied or dropped on other threads.
 template <typename T> class BorrowTracker {
 public:
     BorrowTracker() noexcept = default;
+
     ~BorrowTracker() noexcept {
         if (!closing) {
             close(std::source_location::current());
@@ -91,6 +101,28 @@ public:
     BorrowTracker& operator=(const BorrowTracker&) = delete;
     BorrowTracker(BorrowTracker&&) = delete;
     BorrowTracker& operator=(BorrowTracker&&) = delete;
+
+private:
+    friend class Owned<T>;
+    friend class Borrowed<T>;
+    friend class Weak<T>;
+    friend T; // Self-managed resources can close before running their own cleanup.
+
+    // Run before native cleanup, even when deletion is deferred to a callback.
+    void close(std::source_location sourceLocation) noexcept {
+        if (closing) {
+            print(std::cerr,
+                std::to_array<PrintArg>({sourceLocation, ": reentrant owned resource reset\n"}));
+            printStackTrace(std::cerr, 1, 30);
+            std::terminate();
+        }
+        closing = true;
+        borrowers.checkEmpty(sourceLocation);
+        if (weakResource != nullptr) {
+            *weakResource = nullptr;
+            weakResource.reset();
+        }
+    }
 
     [[nodiscard]] Borrower addBorrower(std::source_location sourceLocation) noexcept {
         if (closing) {
@@ -114,36 +146,19 @@ public:
         return weakResource;
     }
 
-    // Run before native cleanup, even when deletion is deferred to a callback.
-    void close(std::source_location sourceLocation) noexcept {
-        if (closing) {
-            print(std::cerr,
-                std::to_array<PrintArg>({sourceLocation, ": reentrant owned resource reset\n"}));
-            printStackTrace(std::cerr, 1, 30);
-            std::terminate();
-        }
-        closing = true;
-        borrowers.checkEmpty(sourceLocation);
-        if (weakResource != nullptr) {
-            *weakResource = nullptr;
-            weakResource.reset();
-        }
-    }
-
-private:
     Borrower borrowers = {};
+
     std::shared_ptr<T*> weakResource = nullptr;
+
     bool closing = false;
 };
 
-template <typename T> class Borrowed;
-template <typename T> class Weak;
-
-// Moving an owner never moves T. A consuming T::destroy(T*) may defer deletion;
-// otherwise the unique_ptr destroys T synchronously.
+// Moving an owner never moves T. A public T::destroy(std::unique_ptr<T>) may
+// defer deletion; otherwise the unique_ptr destroys T synchronously.
 template <typename T> class Owned {
 public:
     Owned() noexcept = default;
+
     explicit Owned(std::unique_ptr<T> resource) noexcept : resource(std::move(resource)) {}
 
     ~Owned() noexcept {
@@ -178,10 +193,11 @@ public:
             return;
         }
         resource->borrowTracker.close(sourceLocation);
-        if constexpr (requires(T* resource) { T::destroy(resource); }) {
-            static_assert(noexcept(T::destroy(resource.get())));
-            static_assert(std::is_void_v<decltype(T::destroy(resource.get()))>);
-            T::destroy(resource.release());
+        if constexpr (requires { &T::destroy; }) {
+            static_assert(
+                std::is_same_v<decltype(&T::destroy), void (*)(std::unique_ptr<T>) noexcept>
+            );
+            T::destroy(std::move(resource));
         } else {
             static_assert(std::is_nothrow_destructible_v<T>);
             resource.reset();
@@ -274,6 +290,7 @@ public:
 
 private:
     Borrower borrower = {};
+
     T* resource = nullptr;
 };
 
@@ -307,6 +324,7 @@ public:
     explicit Any(T value) : state(std::make_unique<TypedState<T>>(std::move(value))) {
         static_assert(std::is_nothrow_move_constructible_v<T>,
             "Any payloads must be nothrow move-constructible");
+
         static_assert(std::is_nothrow_destructible_v<T>,
             "Any payloads must be nothrow destructible");
     }
@@ -362,23 +380,29 @@ public:
 private:
     struct State {
         State() = default;
+
         virtual ~State() = default;
         State(const State&) = delete;
         State& operator=(const State&) = delete;
         State(State&&) = delete;
         State& operator=(State&&) = delete;
     };
+
     template <typename T> struct TypedState : State {
         explicit TypedState(T value) noexcept : value(std::move(value)) {}
+
         T value = {};
     };
+
     std::unique_ptr<State> state = nullptr;
 };
 
 template <typename Cleanup> class [[nodiscard]] ScopeExit {
     static_assert(std::is_nothrow_move_constructible_v<Cleanup>,
         "ScopeExit cleanup must be nothrow move-constructible");
+
     static_assert(std::is_nothrow_invocable_v<Cleanup&>, "ScopeExit cleanup must not throw");
+
     static_assert(std::is_nothrow_destructible_v<Cleanup>,
         "ScopeExit cleanup must be nothrow destructible");
 
@@ -390,14 +414,10 @@ public:
             cleanup();
         }
     }
-
     ScopeExit(const ScopeExit&) = delete;
-
     ScopeExit& operator=(const ScopeExit&) = delete;
-
     ScopeExit(ScopeExit&& other) noexcept
         : cleanup(std::move(other.cleanup)), active(std::exchange(other.active, false)) {}
-
     ScopeExit& operator=(ScopeExit&&) = delete;
 
     void release() noexcept {
@@ -406,6 +426,7 @@ public:
 
 private:
     Cleanup cleanup = {};
+
     bool active = false;
 };
 

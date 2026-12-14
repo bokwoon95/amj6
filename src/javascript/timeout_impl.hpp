@@ -43,10 +43,8 @@ namespace safe = amj::safe;
 struct Timeout {
     // One setTimeout() registration.
     struct Timer {
-        safe::QuickJSValue callback = {};
-        safe::Owned<safe::UvTimerHandle> uvTimerHandle = {};
-
         Timer() = default;
+
         ~Timer();
         Timer(const Timer&) = delete;
         Timer& operator=(const Timer&) = delete;
@@ -54,24 +52,20 @@ struct Timeout {
         Timer& operator=(Timer&&) = delete;
 
         void close() noexcept;
+
+        safe::QuickJSValue callback = {};
+
+        safe::Owned<safe::UvTimerHandle> uvTimerHandle = {};
     };
 
-    safe::BorrowTracker<Timeout> borrowTracker = {};
-    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
-    safe::Borrowed<safe::UvLoop> uvLoop = {};
-    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
-    std::thread::id ownerThreadID = {};
-    int32_t timerIDCounter = 0; // Last allocated timer ID; allocation starts at 1.
-    std::map<int32_t, Timer> timerMap =
-        {}; // Host-owned JS references; released on firing/cancel/shutdown.
-    bool shuttingDown = false;
-
     Timeout() = default;
+
     // Returns validation failures; allocation exceptions propagate. Does not
     // initialize or run the borrowed loop; supply an initialized loop.
     static std::expected<safe::Owned<Timeout>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
         std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
+
     ~Timeout();
     Timeout(const Timeout&) = delete;
     Timeout& operator=(const Timeout&) = delete;
@@ -82,6 +76,23 @@ struct Timeout {
     // Later calls are safe after QuickJS destruction. Does not execute JS callbacks
     // or alter a pending JS exception. Wrong-thread use terminates the process.
     void shutdown() noexcept;
+
+    safe::BorrowTracker<Timeout> borrowTracker = {};
+
+    safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
+
+    safe::Borrowed<safe::UvLoop> uvLoop = {};
+
+    std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};
+
+    std::thread::id ownerThreadID = {};
+
+    int32_t timerIDCounter = 0; // Last allocated timer ID; allocation starts at 1.
+
+    std::map<int32_t, Timer> timerMap =
+        {}; // Host-owned JS references; released on firing/cancel/shutdown.
+
+    bool shuttingDown = false;
 };
 
 // callback: function; delay: normalized integer milliseconds in [0, 2147483647].

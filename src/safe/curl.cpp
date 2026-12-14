@@ -27,6 +27,7 @@ public:
     const char* name() const noexcept override {
         return "curl";
     }
+
     std::string message(int code) const override {
         return curl_easy_strerror(static_cast<CURLcode>(code));
     }
@@ -40,6 +41,7 @@ public:
     const char* name() const noexcept override {
         return "curlm";
     }
+
     std::string message(int code) const override {
         return curl_multi_strerror(static_cast<CURLMcode>(code));
     }
@@ -74,8 +76,8 @@ CurlMultiHandle::create(Any userData) noexcept {
     }
 }
 
-void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
-    if (curlMultiHandle->nativeHandle != nullptr) {
+void CurlMultiHandle::destroy(std::unique_ptr<CurlMultiHandle> curlMultiHandle) noexcept {
+    if (curlMultiHandle != nullptr && curlMultiHandle->nativeHandle != nullptr) {
         const CURLMcode curlMCode = curl_multi_cleanup(curlMultiHandle->nativeHandle);
         if (curlMCode != CURLM_OK) {
             print(std::cerr,
@@ -86,9 +88,6 @@ void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
             std::terminate();
         }
     }
-    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    delete curlMultiHandle;
 }
 
 std::expected<Owned<CurlEasyHandle>, std::error_code>
@@ -196,7 +195,10 @@ std::error_code CurlEasyHandle::setRequestBody(std::vector<uint8_t>&& requestBod
     return {};
 }
 
-void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
+void CurlEasyHandle::destroy(std::unique_ptr<CurlEasyHandle> curlEasyHandle) noexcept {
+    if (curlEasyHandle == nullptr) {
+        return;
+    }
     const std::error_code errorCode = curlEasyHandle->detach();
     if (errorCode) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
@@ -210,9 +212,6 @@ void CurlEasyHandle::destroy(CurlEasyHandle* curlEasyHandle) noexcept {
     // Curl borrows the list and upload buffer. End native access before freeing
     // the list or deleting the wrapper (which destroys its buffer and userData).
     curl_slist_free_all(curlEasyHandle->ownedRequestHeaders);
-    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    delete curlEasyHandle;
 }
 
 } // namespace amj::safe

@@ -78,7 +78,9 @@ public:
 
 private:
     Borrower* previous = nullptr;
+
     Borrower* next = nullptr;
+
     std::source_location sourceLocation = {};
 };
 
@@ -97,6 +99,15 @@ public:
     BorrowTracker& operator=(const BorrowTracker&) = delete;
     BorrowTracker(BorrowTracker&&) = delete;
     BorrowTracker& operator=(BorrowTracker&&) = delete;
+
+    void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
+        borrowers.checkEmpty(sourceLocation);
+        resource = nullptr;
+        if (borrowTracker != nullptr) {
+            *borrowTracker = nullptr;
+            borrowTracker.reset();
+        }
+    }
 
     [[nodiscard]] Pointer get() const noexcept {
         return resource;
@@ -120,18 +131,11 @@ public:
         return borrowTracker;
     }
 
-    void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
-        borrowers.checkEmpty(sourceLocation);
-        resource = nullptr;
-        if (borrowTracker != nullptr) {
-            *borrowTracker = nullptr;
-            borrowTracker.reset();
-        }
-    }
-
 private:
     Pointer resource = nullptr;
+
     Borrower borrowers = {};
+
     // Shared ownership of the pointer slot, not of the borrow tracker it points to.
     std::shared_ptr<BorrowTracker*> borrowTracker = nullptr;
 };
@@ -151,7 +155,8 @@ public:
     Borrowed(const Borrowed&) = delete;
     Borrowed& operator=(const Borrowed&) = delete;
     Borrowed(Borrowed&& other) noexcept
-        : borrowTracker(std::exchange(other.borrowTracker, nullptr)), borrower(std::move(other.borrower)) {}
+        : borrowTracker(std::exchange(other.borrowTracker, nullptr)),
+          borrower(std::move(other.borrower)) {}
     Borrowed& operator=(Borrowed&& other) noexcept {
         if (this == &other) {
             return *this;
@@ -161,20 +166,22 @@ public:
         return *this;
     }
 
+    explicit operator bool() const noexcept {
+        return borrowTracker != nullptr;
+    }
+
     void reset() noexcept {
         borrower.reset();
         borrowTracker = nullptr;
     }
 
-    explicit operator bool() const noexcept {
-        return borrowTracker != nullptr;
-    }
     [[nodiscard]] decltype(std::declval<const T&>().get()) get() const noexcept {
         if (borrowTracker == nullptr) {
             std::terminate();
         }
         return borrowTracker->get();
     }
+
     [[nodiscard]] Borrowed
     borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
         if (borrowTracker == nullptr) {
@@ -182,6 +189,7 @@ public:
         }
         return Borrowed(*borrowTracker, sourceLocation);
     }
+
     [[nodiscard]] Weak<T> weak() const {
         if (borrowTracker == nullptr) {
             std::terminate();
@@ -191,14 +199,20 @@ public:
 
 private:
     BorrowTracker<decltype(std::declval<const T&>().get())>* borrowTracker = nullptr;
+
     Borrower borrower = {};
 };
 
 template <typename T> class Weak {
 public:
     Weak() noexcept = default;
+
     explicit Weak(BorrowTracker<decltype(std::declval<const T&>().get())>& borrowTracker)
         : borrowTracker(borrowTracker.weakFlag()) {}
+
+    void reset() noexcept {
+        borrowTracker.reset();
+    }
 
     [[nodiscard]] std::optional<Borrowed<T>>
     lock(std::source_location sourceLocation = std::source_location::current()) const noexcept {
@@ -207,24 +221,15 @@ public:
         }
         return Borrowed<T>(**borrowTracker, sourceLocation);
     }
-    void reset() noexcept {
-        borrowTracker.reset();
-    }
 
 private:
-    std::shared_ptr<BorrowTracker<decltype(std::declval<const T&>().get())>* const> borrowTracker = nullptr;
+    std::shared_ptr<BorrowTracker<decltype(std::declval<const T&>().get())>* const> borrowTracker =
+        nullptr;
 };
 
 // Sequence-confined owner. Drain timer close callbacks before closing the loop.
 class UvLoop {
 public:
-    [[nodiscard]] uv_loop_t* get() const noexcept {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return &state->nativeHandle;
-    }
-
     [[nodiscard]] static std::expected<UvLoop, int> create() noexcept {
         try {
             std::unique_ptr<State> state = std::make_unique<State>();
@@ -254,21 +259,6 @@ public:
         return *this;
     }
 
-    [[nodiscard]] Borrowed<UvLoop>
-    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return Borrowed<UvLoop>(state->borrowTracker, sourceLocation);
-    }
-
-    [[nodiscard]] Weak<UvLoop> weak() const {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return Weak<UvLoop>(state->borrowTracker);
-    }
-
     void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
         if (state == nullptr) {
             return;
@@ -284,12 +274,37 @@ public:
         state.reset();
     }
 
+    [[nodiscard]] uv_loop_t* get() const noexcept {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return &state->nativeHandle;
+    }
+
+    [[nodiscard]] Borrowed<UvLoop>
+    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return Borrowed<UvLoop>(state->borrowTracker, sourceLocation);
+    }
+
+    [[nodiscard]] Weak<UvLoop> weak() const {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return Weak<UvLoop>(state->borrowTracker);
+    }
+
 private:
-    UvLoop() noexcept = default;
     struct State {
         uv_loop_t nativeHandle = {};
+
         BorrowTracker<uv_loop_t*> borrowTracker = BorrowTracker<uv_loop_t*>(&nativeHandle);
     };
+
+    UvLoop() noexcept = default;
+
     std::unique_ptr<State> state = nullptr;
 };
 
@@ -297,13 +312,6 @@ private:
 // handle but must not close it. Its loop borrow survives until the close callback.
 class UvTimerHandle {
 public:
-    [[nodiscard]] uv_timer_t* get() const noexcept {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return &state->nativeHandle;
-    }
-
     [[nodiscard]] static std::expected<UvTimerHandle, int>
     create(Borrowed<UvLoop> uvLoop) noexcept {
         if (!uvLoop) {
@@ -338,21 +346,6 @@ public:
         return *this;
     }
 
-    [[nodiscard]] Borrowed<UvTimerHandle>
-    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return Borrowed<UvTimerHandle>(state->borrowTracker, sourceLocation);
-    }
-
-    [[nodiscard]] Weak<UvTimerHandle> weak() const {
-        if (state == nullptr) {
-            std::terminate();
-        }
-        return Weak<UvTimerHandle>(state->borrowTracker);
-    }
-
     void close(std::source_location sourceLocation = std::source_location::current()) noexcept {
         if (state == nullptr) {
             return;
@@ -368,13 +361,39 @@ public:
         });
     }
 
+    [[nodiscard]] uv_timer_t* get() const noexcept {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return &state->nativeHandle;
+    }
+
+    [[nodiscard]] Borrowed<UvTimerHandle>
+    borrow(std::source_location sourceLocation = std::source_location::current()) const noexcept {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return Borrowed<UvTimerHandle>(state->borrowTracker, sourceLocation);
+    }
+
+    [[nodiscard]] Weak<UvTimerHandle> weak() const {
+        if (state == nullptr) {
+            std::terminate();
+        }
+        return Weak<UvTimerHandle>(state->borrowTracker);
+    }
+
 private:
-    UvTimerHandle() noexcept = default;
     struct State {
         Borrowed<UvLoop> uvLoop = {};
+
         uv_timer_t nativeHandle = {};
+
         BorrowTracker<uv_timer_t*> borrowTracker = BorrowTracker<uv_timer_t*>(&nativeHandle);
     };
+
+    UvTimerHandle() noexcept = default;
+
     std::unique_ptr<State> state = nullptr;
 };
 

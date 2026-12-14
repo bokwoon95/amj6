@@ -22,11 +22,13 @@ enum class ConsoleLevel : std::uint8_t {
 
 struct ConsoleData {
     ConsoleLevel level = {};
+
     std::string text = "";
 };
 
 struct ConsoleSink {
     std::function<void(ConsoleData)> callback = {};
+
     safe::BorrowTracker<ConsoleSink> borrowTracker = {};
 };
 

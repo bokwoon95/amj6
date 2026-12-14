@@ -96,6 +96,26 @@
 - Use Postgres-naming convention for constraint/index names.
 - For schema migrations, strictly use a roll-forward only migration strategy. Never do a down migration.
 
+## C++ Class and Struct Declaration Order
+
+- Place class-level `static_assert` declarations at the very beginning of a class or struct, before any access specifiers, so type requirements are immediately visible.
+- Separate consecutive `static_assert` declarations with exactly one blank line, regardless of scope.
+- Declare public members first, followed by private members. Do not alternate between access modifiers.
+- If private types or functions must be declared before public members due to declaration dependencies, place them at the beginning of the class, before
+  public:, relying on the default private access of class.
+- Within each access section, declare members in this order:
+    1. Internal types (type aliases, enums, nested structs/classes, etc.).
+    2. Constructors other than copy and move constructors.
+    3. Factory functions (e.g. create()).
+    4. Rule of Zero/Three/Five functions: destructor, copy constructor, copy assignment, move constructor, and move assignment, including defaulted or deleted
+       declarations.
+    5. Other operator functions (e.g. `operator bool()`, `operator*()`, `operator->()`, `operator==()`).
+    6. Lifecycle functions (close(), destroy(), shutdown(), reset(), etc.).
+    7. Other functions.
+    8. Fields.
+- Separate every function and field with exactly one blank line, except Rule of Three/Five functions, which MUST be grouped together without blank lines.
+- Preserve relative field order when reorganizing existing code to avoid changing initialization and destruction semantics.
+
 ## C++ Safety Rules
 
 Prioritize memory safety, defined behavior, and predictable failure over micro-optimizations. Prefer checked operations even when they incur runtime overhead.

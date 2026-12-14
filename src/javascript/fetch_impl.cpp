@@ -1223,6 +1223,7 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
     void* clientp, void* /* socketp */) noexcept {
     struct PollData {
         safe::Weak<FetchClient> fetchClient = {};
+
         curl_socket_t socket = CURL_SOCKET_BAD;
     };
     if (clientp == nullptr) {

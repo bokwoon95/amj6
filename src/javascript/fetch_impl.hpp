@@ -57,7 +57,14 @@ struct FetchState {
     FetchState(FetchState&&) = delete;
     FetchState& operator=(FetchState&&) = delete;
 
+    static std::size_t curlHeaderFunction(char* buffer, std::size_t size, std::size_t nitems,
+        void* userdata) noexcept;
+
+    static std::size_t curlWriteFunction(char* ptr, std::size_t size, std::size_t nmemb,
+        void* userdata) noexcept;
+
     safe::BorrowTracker<FetchState> borrowTracker = {};
+
     uint64_t fetchStateID = 0;
 
     safe::Owned<safe::CurlEasyHandle> curlEasyHandle = {};
@@ -95,18 +102,13 @@ struct FetchState {
     safe::QuickJSPromise responseReadyPromise = {};
 
     std::optional<safe::QuickJSPromise> responseReadPromise = {};
-
-    static std::size_t curlHeaderFunction(char* buffer, std::size_t size, std::size_t nitems,
-        void* userdata) noexcept;
-
-    static std::size_t curlWriteFunction(char* ptr, std::size_t size, std::size_t nmemb,
-        void* userdata) noexcept;
 };
 
 // Only the runtime's pending error needs a stable identity. Assigning an Error
 // replaces its contents without disturbing the service's borrow.
 struct PendingError : errors::Error {
     using errors::Error::operator=;
+
     safe::BorrowTracker<PendingError> borrowTracker = {};
 };
 
@@ -127,22 +129,32 @@ public:
     FetchClient(FetchClient&&) = delete;
     FetchClient& operator=(FetchClient&&) = delete;
 
-    safe::BorrowTracker<FetchClient> borrowTracker = {};
-    const std::thread::id ownerThreadID = this_thread::get_id();
-
-    safe::Borrowed<PendingError> pendingError = {};
-
-    std::map<uint64_t, safe::Owned<FetchState>> fetchStateMap = {};
-
     void shutdown() noexcept;
 
     [[nodiscard]] bool triggerPromiseSettlement();
 
     static JSValue send(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv);
 
+    safe::BorrowTracker<FetchClient> borrowTracker = {};
+
+    const std::thread::id ownerThreadID = this_thread::get_id();
+
+    safe::Borrowed<PendingError> pendingError = {};
+
+    std::map<uint64_t, safe::Owned<FetchState>> fetchStateMap = {};
+
 private:
     FetchClient(safe::Borrowed<safe::QuickJSContext> quickJSContext,
         safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<PendingError> pendingError);
+
+    [[nodiscard]] bool driveCurlTransfers(curl_socket_t socket, int eventBitmask);
+
+    static void uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept;
+
+    static int curlMSocketFunction(CURL* curlEasyHandle, curl_socket_t socket, int what,
+        void* clientp, void* socketp) noexcept;
+
+    static int curlMTimerFunction(CURLM* curlMultiHandle, long timeout_ms, void* clientp) noexcept;
 
     uint64_t fetchStateIDCounter = 0;
 
@@ -168,21 +180,11 @@ private:
     safe::Owned<safe::UvTimerHandle> uvTimerHandle = {};
 
     std::map<curl_socket_t, safe::Owned<safe::UvPollHandle>> uvPollHandleMap = {};
-
-    [[nodiscard]] bool driveCurlTransfers(curl_socket_t socket, int eventBitmask);
-
-    static void uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept;
-
-    static int curlMSocketFunction(CURL* curlEasyHandle, curl_socket_t socket, int what,
-        void* clientp, void* socketp) noexcept;
-
-    static int curlMTimerFunction(CURLM* curlMultiHandle, long timeout_ms, void* clientp) noexcept;
 };
 
 struct FetchResponse {
-    safe::Weak<FetchClient> fetchClient = {};
-
-    uint64_t fetchStateID = 0;
+    static JSValue close(JSContext* jsContext, JSValueConst thisValue, int argc,
+        JSValueConst* argv);
 
     // Locks the response's weak owner into fetchClient for the caller's operation.
     static std::optional<std::reference_wrapper<FetchResponse>>
@@ -190,9 +192,6 @@ struct FetchResponse {
         safe::Borrowed<FetchClient>& fetchClient);
 
     static JSValue read(JSContext* jsContext, JSValueConst thisValue, int argc, JSValueConst* argv);
-
-    static JSValue close(JSContext* jsContext, JSValueConst thisValue, int argc,
-        JSValueConst* argv);
 
     static JSValue getStatus(JSContext* jsContext, JSValueConst thisValue, int argc,
         JSValueConst* argv);
@@ -202,6 +201,10 @@ struct FetchResponse {
 
     static JSValue getURL(JSContext* jsContext, JSValueConst thisValue, int argc,
         JSValueConst* argv);
+
+    safe::Weak<FetchClient> fetchClient = {};
+
+    uint64_t fetchStateID = 0;
 };
 
 // Registers amj:fetch_impl, exporting fetchClient with send(fetchRequest).

@@ -22,51 +22,60 @@ namespace amj::safe {
 // Application storage belongs in userData, which must not retain self-borrows or
 // dependencies requiring this resource to close before they can be released.
 struct QuickJSRuntime {
-    BorrowTracker<QuickJSRuntime> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<QuickJSRuntime>, std::error_code> create() noexcept;
+
     ~QuickJSRuntime() = default;
     QuickJSRuntime(const QuickJSRuntime&) = delete;
     QuickJSRuntime& operator=(const QuickJSRuntime&) = delete;
     QuickJSRuntime(QuickJSRuntime&&) = delete;
     QuickJSRuntime& operator=(QuickJSRuntime&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<QuickJSRuntime>, std::error_code> create() noexcept;
+    static void destroy(std::unique_ptr<QuickJSRuntime> quickJSRuntime) noexcept;
+
+    BorrowTracker<QuickJSRuntime> borrowTracker = {};
 
     JSRuntime* nativeHandle = nullptr; // Owned; released by JS_FreeRuntime.
+
     bool closing = false;
+
     Any selfPtr = {};
+
     Any userData = {};
 
 private:
-    friend class Owned<QuickJSRuntime>;
     QuickJSRuntime() noexcept = default;
-    static void destroy(QuickJSRuntime* quickJSRuntime) noexcept;
 };
 
 struct QuickJSContext {
-    BorrowTracker<QuickJSContext> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<QuickJSContext>, std::error_code>
+    create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
+
     ~QuickJSContext() = default;
     QuickJSContext(const QuickJSContext&) = delete;
     QuickJSContext& operator=(const QuickJSContext&) = delete;
     QuickJSContext(QuickJSContext&&) = delete;
     QuickJSContext& operator=(QuickJSContext&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<QuickJSContext>, std::error_code>
-    create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
+    static void destroy(std::unique_ptr<QuickJSContext> quickJSContext) noexcept;
 
     // Locks the native context's stored Weak, terminating on invalid/expired
     // metadata. Prefer passing existing context borrows internally.
     [[nodiscard]] static Borrowed<QuickJSContext> borrow(JSContext* jsContext) noexcept;
 
+    BorrowTracker<QuickJSContext> borrowTracker = {};
+
     Borrowed<QuickJSRuntime> quickJSRuntime = {};
+
     JSContext* nativeHandle = nullptr; // Owned; released by JS_FreeContext.
+
     bool closing = false;
+
     Any selfPtr = {};
+
     Any userData = {};
 
 private:
-    friend class Owned<QuickJSContext>;
     QuickJSContext() noexcept = default;
-    static void destroy(QuickJSContext* quickJSContext) noexcept;
 };
 
 // Retains a tracked context borrow, including for callback-local values. Copies
@@ -92,10 +101,6 @@ public:
           jsValue(std::exchange(other.jsValue, JS_UNDEFINED)) {}
     QuickJSValue& operator=(QuickJSValue&& other) noexcept;
 
-    [[nodiscard]] JSValue get() const noexcept {
-        return jsValue;
-    }
-
     [[nodiscard]] JSValue release() noexcept {
         const JSValue releasedValue = std::exchange(jsValue, JS_UNDEFINED);
         quickJSContext.reset();
@@ -104,6 +109,10 @@ public:
 
     void reset() noexcept;
 
+    [[nodiscard]] JSValue get() const noexcept {
+        return jsValue;
+    }
+
     // Attach to a fresh carrier whose class finalizer deletes Any*. On failure,
     // userData is freed locally; on success, the finalizer owns it. The native
     // attachment and ownership transfer form one nonthrowing operation.
@@ -111,12 +120,15 @@ public:
 
 private:
     Borrowed<QuickJSContext> quickJSContext = {};
+
     JSValue jsValue = JS_UNDEFINED;
 };
 
 struct QuickJSPromise {
     QuickJSValue promise = {};
+
     QuickJSValue resolveFunction = {};
+
     QuickJSValue rejectFunction = {};
 };
 

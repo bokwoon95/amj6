@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <system_error>
 #include <thread>
 
@@ -14,14 +15,15 @@ namespace amj::safe {
 const std::error_category& uvErrorCategory() noexcept;
 
 struct UvLoop {
-    BorrowTracker<UvLoop> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<UvLoop>, std::error_code> create() noexcept;
+
     ~UvLoop() = default;
     UvLoop(const UvLoop&) = delete;
     UvLoop& operator=(const UvLoop&) = delete;
     UvLoop(UvLoop&&) = delete;
     UvLoop& operator=(UvLoop&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<UvLoop>, std::error_code> create() noexcept;
+    static void destroy(std::unique_ptr<UvLoop> uvLoop) noexcept;
 
     // Called explicitly by the coordinator, and by destroy(). Only drain after
     // services have stopped: every handle must be closing and all queued work
@@ -32,19 +34,25 @@ struct UvLoop {
     // external borrows are contract violations, not permission to free native memory.
     void shutdown() noexcept;
 
+    BorrowTracker<UvLoop> borrowTracker = {};
+
     uv_loop_t nativeHandle = {};
+
     bool initialized = false;
+
     bool shuttingDown = false;
+
     std::thread::id ownerThreadID = {};
+
     // Owner-thread accounting for submitted asynchronous work. Detached work
     // has only a weak loop reference; its completion performs native cleanup only.
     int64_t pendingWork = 0;
+
     int64_t detachedWork = 0;
 
 private:
-    friend class Owned<UvLoop>;
     UvLoop() noexcept = default;
-    static void destroy(UvLoop* uvLoop) noexcept;
+
     int initialize() noexcept;
 };
 
@@ -62,74 +70,92 @@ private:
 // Closing an owner schedules deletion; UvLoop::destroy drains these callbacks
 // before freeing native loop storage, including during exception unwinding.
 struct UvTimerHandle {
-    BorrowTracker<UvTimerHandle> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<UvTimerHandle>, std::error_code>
+    create(Borrowed<UvLoop> uvLoop, Any userData) noexcept;
+
     ~UvTimerHandle() = default;
     UvTimerHandle(const UvTimerHandle&) = delete;
     UvTimerHandle& operator=(const UvTimerHandle&) = delete;
     UvTimerHandle(UvTimerHandle&&) = delete;
     UvTimerHandle& operator=(UvTimerHandle&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<UvTimerHandle>, std::error_code>
-    create(Borrowed<UvLoop> uvLoop, Any userData) noexcept;
+    static void destroy(std::unique_ptr<UvTimerHandle> uvTimerHandle) noexcept;
+
+    BorrowTracker<UvTimerHandle> borrowTracker = {};
 
     Weak<UvLoop> uvLoop = {};
+
     uv_timer_t nativeHandle = {};
+
     bool initialized = false;
+
     Any selfPtr = {};
+
     Any userData = {};
 
 private:
-    friend class Owned<UvTimerHandle>;
     UvTimerHandle() noexcept = default;
-    static void destroy(UvTimerHandle* uvTimerHandle) noexcept;
+
     int initialize(Borrowed<UvLoop> uvLoop) noexcept;
 };
 
 struct UvPollHandle {
-    BorrowTracker<UvPollHandle> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<UvPollHandle>, std::error_code>
+    create(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket, Any userData) noexcept;
+
     ~UvPollHandle() = default;
     UvPollHandle(const UvPollHandle&) = delete;
     UvPollHandle& operator=(const UvPollHandle&) = delete;
     UvPollHandle(UvPollHandle&&) = delete;
     UvPollHandle& operator=(UvPollHandle&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<UvPollHandle>, std::error_code>
-    create(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket, Any userData) noexcept;
+    static void destroy(std::unique_ptr<UvPollHandle> uvPollHandle) noexcept;
+
+    BorrowTracker<UvPollHandle> borrowTracker = {};
 
     Weak<UvLoop> uvLoop = {};
+
     uv_poll_t nativeHandle = {};
+
     bool initialized = false;
+
     Any selfPtr = {};
+
     Any userData = {};
 
 private:
-    friend class Owned<UvPollHandle>;
     UvPollHandle() noexcept = default;
-    static void destroy(UvPollHandle* uvPollHandle) noexcept;
+
     int initialize(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket) noexcept;
 };
 
 struct UvAsyncHandle {
-    BorrowTracker<UvAsyncHandle> borrowTracker = {};
+    [[nodiscard]] static std::expected<Owned<UvAsyncHandle>, std::error_code>
+    create(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback, Any userData) noexcept;
+
     ~UvAsyncHandle() = default;
     UvAsyncHandle(const UvAsyncHandle&) = delete;
     UvAsyncHandle& operator=(const UvAsyncHandle&) = delete;
     UvAsyncHandle(UvAsyncHandle&&) = delete;
     UvAsyncHandle& operator=(UvAsyncHandle&&) = delete;
 
-    [[nodiscard]] static std::expected<Owned<UvAsyncHandle>, std::error_code>
-    create(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback, Any userData) noexcept;
+    static void destroy(std::unique_ptr<UvAsyncHandle> uvAsyncHandle) noexcept;
+
+    BorrowTracker<UvAsyncHandle> borrowTracker = {};
 
     Weak<UvLoop> uvLoop = {};
+
     uv_async_t nativeHandle = {};
+
     bool initialized = false;
+
     Any selfPtr = {};
+
     Any userData = {};
 
 private:
-    friend class Owned<UvAsyncHandle>;
     UvAsyncHandle() noexcept = default;
-    static void destroy(UvAsyncHandle* uvAsyncHandle) noexcept;
+
     int initialize(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallback) noexcept;
 };
 

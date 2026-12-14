@@ -32,7 +32,10 @@ std::expected<Owned<QuickJSRuntime>, std::error_code> QuickJSRuntime::create() n
     }
 }
 
-void QuickJSRuntime::destroy(QuickJSRuntime* quickJSRuntime) noexcept {
+void QuickJSRuntime::destroy(std::unique_ptr<QuickJSRuntime> quickJSRuntime) noexcept {
+    if (quickJSRuntime == nullptr) {
+        return;
+    }
     if (quickJSRuntime->closing) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
                              ": reentrant QuickJSRuntime.destroy\n"}));
@@ -44,9 +47,6 @@ void QuickJSRuntime::destroy(QuickJSRuntime* quickJSRuntime) noexcept {
     if (quickJSRuntime->nativeHandle != nullptr) {
         JS_FreeRuntime(quickJSRuntime->nativeHandle);
     }
-    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    delete quickJSRuntime;
 }
 
 std::expected<Owned<QuickJSContext>, std::error_code>
@@ -66,7 +66,10 @@ QuickJSContext::create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept {
     }
 }
 
-void QuickJSContext::destroy(QuickJSContext* quickJSContext) noexcept {
+void QuickJSContext::destroy(std::unique_ptr<QuickJSContext> quickJSContext) noexcept {
+    if (quickJSContext == nullptr) {
+        return;
+    }
     if (quickJSContext->closing) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
                              ": reentrant QuickJSContext.destroy\n"}));
@@ -80,9 +83,6 @@ void QuickJSContext::destroy(QuickJSContext* quickJSContext) noexcept {
         JS_SetContextOpaque(quickJSContext->nativeHandle, nullptr);
         JS_FreeContext(quickJSContext->nativeHandle);
     }
-    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    delete quickJSContext;
 }
 
 Borrowed<QuickJSContext> QuickJSContext::borrow(JSContext* jsContext) noexcept {

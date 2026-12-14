@@ -25,6 +25,7 @@ public:
     const char* name() const noexcept override {
         return "uv";
     }
+
     std::string message(int status) const override {
         return uv_strerror(status);
     }
@@ -101,7 +102,10 @@ void UvLoop::shutdown() noexcept {
     detachedWork = 0;
 }
 
-void UvLoop::destroy(UvLoop* uvLoop) noexcept {
+void UvLoop::destroy(std::unique_ptr<UvLoop> uvLoop) noexcept {
+    if (uvLoop == nullptr) {
+        return;
+    }
     uvLoop->shutdown();
     if (uvLoop->initialized) {
         const int status = uv_loop_close(&uvLoop->nativeHandle);
@@ -113,9 +117,6 @@ void UvLoop::destroy(UvLoop* uvLoop) noexcept {
             std::terminate();
         }
     }
-    // Owned transfers the wrapper to destroy(); native cleanup is complete above.
-    // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-    delete uvLoop;
 }
 
 std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borrowed<UvLoop> uvLoop,
@@ -150,11 +151,8 @@ int UvTimerHandle::initialize(Borrowed<UvLoop> uvLoop) noexcept {
     return status;
 }
 
-void UvTimerHandle::destroy(UvTimerHandle* uvTimerHandle) noexcept {
-    if (!uvTimerHandle->initialized) {
-        // Owned transferred ownership to destroy(); libuv never acquired this handle.
-        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-        delete uvTimerHandle;
+void UvTimerHandle::destroy(std::unique_ptr<UvTimerHandle> uvTimerHandle) noexcept {
+    if (uvTimerHandle == nullptr || !uvTimerHandle->initialized) {
         return;
     }
     // libuv requires converting concrete handles to its common handle type.
@@ -166,9 +164,9 @@ void UvTimerHandle::destroy(UvTimerHandle* uvTimerHandle) noexcept {
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
             delete static_cast<Any*>(uvHandle->data)->cast<UvTimerHandle*>();
         });
-    // uv_close stops ordinary callbacks and defers deletion. Application payload
-    // borrows end now; only selfPtr, native storage, and a weak loop reference survive.
-    uvTimerHandle->userData = Any();
+    // The close callback now owns the wrapper. Release application borrows immediately.
+    UvTimerHandle* closingTimerHandle = uvTimerHandle.release();
+    closingTimerHandle->userData = Any();
 }
 
 // uv.h provides uv_os_sock_t through its platform-specific headers.
@@ -205,11 +203,8 @@ int UvPollHandle::initialize(Borrowed<UvLoop> uvLoop, uv_os_sock_t socket) noexc
     return status;
 }
 
-void UvPollHandle::destroy(UvPollHandle* uvPollHandle) noexcept {
-    if (!uvPollHandle->initialized) {
-        // Owned transferred ownership to destroy(); libuv never acquired this handle.
-        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-        delete uvPollHandle;
+void UvPollHandle::destroy(std::unique_ptr<UvPollHandle> uvPollHandle) noexcept {
+    if (uvPollHandle == nullptr || !uvPollHandle->initialized) {
         return;
     }
     // libuv requires converting concrete handles to its common handle type.
@@ -221,8 +216,9 @@ void UvPollHandle::destroy(UvPollHandle* uvPollHandle) noexcept {
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
             delete static_cast<Any*>(uvHandle->data)->cast<UvPollHandle*>();
         });
-    // No ordinary poll callback can start after closure has been scheduled.
-    uvPollHandle->userData = Any();
+    // The close callback now owns the wrapper. Release application borrows immediately.
+    UvPollHandle* closingPollHandle = uvPollHandle.release();
+    closingPollHandle->userData = Any();
 }
 
 std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borrowed<UvLoop> uvLoop,
@@ -255,11 +251,8 @@ int UvAsyncHandle::initialize(Borrowed<UvLoop> uvLoop, uv_async_cb uvAsyncCallba
     return status;
 }
 
-void UvAsyncHandle::destroy(UvAsyncHandle* uvAsyncHandle) noexcept {
-    if (!uvAsyncHandle->initialized) {
-        // Owned transferred ownership to destroy(); libuv never acquired this handle.
-        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-        delete uvAsyncHandle;
+void UvAsyncHandle::destroy(std::unique_ptr<UvAsyncHandle> uvAsyncHandle) noexcept {
+    if (uvAsyncHandle == nullptr || !uvAsyncHandle->initialized) {
         return;
     }
     // libuv requires converting concrete handles to its common handle type.
@@ -271,8 +264,9 @@ void UvAsyncHandle::destroy(UvAsyncHandle* uvAsyncHandle) noexcept {
             // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
             delete static_cast<Any*>(uvHandle->data)->cast<UvAsyncHandle*>();
         });
-    // The close callback only uses selfPtr, not the application payload.
-    uvAsyncHandle->userData = Any();
+    // The close callback now owns the wrapper. Release application borrows immediately.
+    UvAsyncHandle* closingAsyncHandle = uvAsyncHandle.release();
+    closingAsyncHandle->userData = Any();
 }
 
 } // namespace amj::safe

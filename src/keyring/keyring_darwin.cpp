@@ -56,10 +56,10 @@ namespace {
 
 // Owns objects returned under Core Foundation's Create/Copy rule.
 template <typename T> struct ScopedCFRef {
-    T ownedObject = nullptr;
-
     ScopedCFRef() = default;
+
     explicit ScopedCFRef(T object) noexcept : ownedObject(object) {}
+
     ~ScopedCFRef() {
         if (ownedObject != nullptr) {
             CFRelease(ownedObject);
@@ -70,6 +70,8 @@ template <typename T> struct ScopedCFRef {
     ScopedCFRef(ScopedCFRef&& other) noexcept
         : ownedObject(std::exchange(other.ownedObject, nullptr)) {}
     ScopedCFRef& operator=(ScopedCFRef&&) = delete;
+
+    T ownedObject = nullptr;
 };
 
 errors::Error makeError(OSStatus status) {
