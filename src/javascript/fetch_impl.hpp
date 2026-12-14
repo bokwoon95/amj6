@@ -57,6 +57,7 @@ struct FetchState {
     FetchState(FetchState&&) = delete;
     FetchState& operator=(FetchState&&) = delete;
 
+    safe::BorrowTracker<FetchState> borrowTracker = {};
     uint64_t fetchStateID = 0;
 
     safe::Owned<safe::CurlEasyHandle> curlEasyHandle = {};
@@ -102,6 +103,13 @@ struct FetchState {
         void* userdata) noexcept;
 };
 
+// Only the runtime's pending error needs a stable identity. Assigning an Error
+// replaces its contents without disturbing the service's borrow.
+struct PendingError : errors::Error {
+    using errors::Error::operator=;
+    safe::BorrowTracker<PendingError> borrowTracker = {};
+};
+
 // Host-owned at a stable address. shutdown() closes registrations and releases
 // context dependencies. Callback/response payloads retain Weak<FetchClient>;
 // executing callbacks lock tracked borrows, and expired JS carriers report errors.
@@ -110,7 +118,7 @@ class FetchClient {
 public:
     static std::expected<safe::Owned<FetchClient>, errors::Error>
     create(safe::Borrowed<safe::QuickJSContext> quickJSContext, safe::Borrowed<safe::UvLoop> uvLoop,
-        safe::Borrowed<errors::Error> pendingError,
+        safe::Borrowed<PendingError> pendingError,
         std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs);
 
     ~FetchClient();
@@ -119,9 +127,10 @@ public:
     FetchClient(FetchClient&&) = delete;
     FetchClient& operator=(FetchClient&&) = delete;
 
+    safe::BorrowTracker<FetchClient> borrowTracker = {};
     const std::thread::id ownerThreadID = this_thread::get_id();
 
-    safe::Borrowed<errors::Error> pendingError = {};
+    safe::Borrowed<PendingError> pendingError = {};
 
     std::map<uint64_t, safe::Owned<FetchState>> fetchStateMap = {};
 
@@ -133,7 +142,7 @@ public:
 
 private:
     FetchClient(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-        safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<errors::Error> pendingError);
+        safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<PendingError> pendingError);
 
     uint64_t fetchStateIDCounter = 0;
 

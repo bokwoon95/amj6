@@ -19,7 +19,7 @@ namespace amj::safe {
 
 std::expected<Owned<QuickJSRuntime>, std::error_code> QuickJSRuntime::create() noexcept {
     try {
-        Owned<QuickJSRuntime> quickJSRuntime(std::make_unique<QuickJSRuntime>());
+        Owned<QuickJSRuntime> quickJSRuntime(std::unique_ptr<QuickJSRuntime>(new QuickJSRuntime()));
         quickJSRuntime->selfPtr = Any(quickJSRuntime.weak());
         quickJSRuntime->nativeHandle = JS_NewRuntime();
         if (quickJSRuntime->nativeHandle == nullptr) {
@@ -52,7 +52,7 @@ void QuickJSRuntime::destroy(QuickJSRuntime* quickJSRuntime) noexcept {
 std::expected<Owned<QuickJSContext>, std::error_code>
 QuickJSContext::create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept {
     try {
-        Owned<QuickJSContext> quickJSContext(std::make_unique<QuickJSContext>());
+        Owned<QuickJSContext> quickJSContext(std::unique_ptr<QuickJSContext>(new QuickJSContext()));
         quickJSContext->selfPtr = Any(quickJSContext.weak());
         quickJSContext->nativeHandle = JS_NewContext(quickJSRuntime->nativeHandle);
         if (quickJSContext->nativeHandle == nullptr) {

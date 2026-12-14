@@ -2,7 +2,6 @@
 
 #include "console_impl.hpp"
 #include "crypto_impl.hpp"
-#include "errors/errors.hpp"
 #include "fetch_impl.hpp"
 #include "safe/quickjs.hpp"
 #include "safe/safe.hpp"
@@ -12,7 +11,6 @@
 #include <thread>
 
 namespace amj::javascript {
-namespace errors = amj::errors;
 namespace safe = amj::safe;
 namespace this_thread = std::this_thread;
 
@@ -28,7 +26,7 @@ namespace this_thread = std::this_thread;
 // Do not move resources out or resume execution after shutdown.
 struct Runtime {
     // FetchClient borrows this error storage, which outlives all owned resources.
-    safe::Owned<errors::Error> pendingError = {};
+    safe::Owned<PendingError> pendingError = {};
     safe::Owned<safe::UvLoop> uvLoop = {};
     safe::Owned<safe::QuickJSRuntime> quickJSRuntime = {};
     safe::Owned<safe::QuickJSContext> quickJSContext = {};

@@ -26,7 +26,7 @@ const std::error_category& curlMErrorCategory() noexcept;
 // not Any*. A raw service/state pointer in userData is valid only during the native
 // registration's lifetime; close that registration before freeing its dependencies.
 struct CurlMultiHandle {
-    CurlMultiHandle() noexcept = default;
+    BorrowTracker<CurlMultiHandle> borrowTracker = {};
     ~CurlMultiHandle() = default;
     CurlMultiHandle(const CurlMultiHandle&) = delete;
     CurlMultiHandle& operator=(const CurlMultiHandle&) = delete;
@@ -35,14 +35,18 @@ struct CurlMultiHandle {
 
     [[nodiscard]] static std::expected<Owned<CurlMultiHandle>, std::error_code>
     create(Any userData) noexcept;
-    static void destroy(CurlMultiHandle* curlMultiHandle) noexcept;
 
     CURLM* nativeHandle = nullptr; // Owned; released by curl_multi_cleanup.
     Any userData = {};
+
+private:
+    friend class Owned<CurlMultiHandle>;
+    CurlMultiHandle() noexcept = default;
+    static void destroy(CurlMultiHandle* curlMultiHandle) noexcept;
 };
 
 struct CurlEasyHandle {
-    CurlEasyHandle() noexcept = default;
+    BorrowTracker<CurlEasyHandle> borrowTracker = {};
     ~CurlEasyHandle() = default;
     CurlEasyHandle(const CurlEasyHandle&) = delete;
     CurlEasyHandle& operator=(const CurlEasyHandle&) = delete;
@@ -51,7 +55,6 @@ struct CurlEasyHandle {
 
     [[nodiscard]] static std::expected<Owned<CurlEasyHandle>, std::error_code>
     create(Any userData) noexcept;
-    static void destroy(CurlEasyHandle* curlEasyHandle) noexcept;
 
     // Explicit attachment operations can report recoverable operational failures.
     // destroy() treats a failed detach as a fatal cleanup-contract violation.
@@ -72,6 +75,10 @@ struct CurlEasyHandle {
     Any userData = {};
 
 private:
+    friend class Owned<CurlEasyHandle>;
+    CurlEasyHandle() noexcept = default;
+    static void destroy(CurlEasyHandle* curlEasyHandle) noexcept;
+
     curl_slist* ownedRequestHeaders = nullptr;
     std::vector<uint8_t> requestBody = {};
     bool requestBodySet = false;

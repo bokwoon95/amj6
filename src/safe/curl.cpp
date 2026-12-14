@@ -60,7 +60,9 @@ const std::error_category& curlMErrorCategory() noexcept {
 std::expected<Owned<CurlMultiHandle>, std::error_code>
 CurlMultiHandle::create(Any userData) noexcept {
     try {
-        Owned<CurlMultiHandle> curlMultiHandle(std::make_unique<CurlMultiHandle>());
+        Owned<CurlMultiHandle> curlMultiHandle(
+            std::unique_ptr<CurlMultiHandle>(new CurlMultiHandle())
+        );
         curlMultiHandle->userData = std::move(userData);
         curlMultiHandle->nativeHandle = curl_multi_init();
         if (curlMultiHandle->nativeHandle == nullptr) {
@@ -92,14 +94,7 @@ void CurlMultiHandle::destroy(CurlMultiHandle* curlMultiHandle) noexcept {
 std::expected<Owned<CurlEasyHandle>, std::error_code>
 CurlEasyHandle::create(Any userData) noexcept {
     try {
-        // TODO: if we return an error, how does CurlEasyHandle clean itself up? It seems that it
-        // requires being wrapped in an Owned<T> just so that its destroy() function will be called.
-        // If used by itself, CurlEasyHandle's destructor actually does nothing (default
-        // destructor). That's bad. It has a ownedRequestHeaders field but its destructor doesn't do
-        // shit. Check with Astra if destroy() should be moved from CurlEasyHandle entirely and all
-        // its cleanup done in the destructor, since we don't need to schedule asynchronous deletion
-        // like libuv handles.
-        Owned<CurlEasyHandle> curlEasyHandle(std::make_unique<CurlEasyHandle>());
+        Owned<CurlEasyHandle> curlEasyHandle(std::unique_ptr<CurlEasyHandle>(new CurlEasyHandle()));
         curlEasyHandle->userData = std::move(userData);
         curlEasyHandle->nativeHandle = curl_easy_init();
         if (curlEasyHandle->nativeHandle == nullptr) {

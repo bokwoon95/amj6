@@ -62,8 +62,8 @@ Drain queued messages on wakeup: libuv notifications can coalesce. Keep the
 command receiver referenced while accepting commands so an idle backend or
 persistent session waits for new commands instead of exiting.
 
-The host owns `pendingError` through `safe::Owned<errors::Error>` and passes a
-`safe::Borrowed<errors::Error>` into FetchClient. It checks `pendingError->hasValue()`
+The host owns `pendingError` through `safe::Owned<PendingError>` and passes a
+`safe::Borrowed<PendingError>` into FetchClient. It checks `pendingError->hasValue()`
 before and after each `uv_run(..., UV_RUN_ONCE)` call. Both a zero error code and
 an empty exception pointer mean no error. Callback error reporting assigns only
 `errorCode` or `exceptionPtr`, preserving the first error without allocating or
@@ -111,10 +111,11 @@ methods itself. Timeout, crypto, and fetch registrations store `safe::Weak<Servi
 in JS-owned `safe::Any` carriers and native callback payloads. Each invocation locks
 an active tracked borrow; expired JS carriers report errors and expired native
 callbacks do no service work. Permanent registrations do not borrow their owner.
-`safe::Owned<Service>` supplies stable allocations and private shared lifetime state;
-service types contain no borrower lists or borrow() methods. `Owned::weak()` and
-`Borrowed::weak()` create weak references without enlarging ordinary borrows or
-adding reference-count operations to their registration/unregistration.
+`safe::Owned<Service>` keeps each service at a stable address. Its embedded
+`safe::BorrowTracker<Service>` tracks active borrows without allocations or
+reference counting. Only the first `Owned::weak()` or `Borrowed::weak()` allocates
+a shared pointer to the service's address. Owner reset clears that address before
+native cleanup, so later `Weak::lock()` calls fail even if deletion is deferred.
 
 Console retains a tracked `Borrowed<ConsoleSink>` because the sink has no context
 or callback-registration dependencies and forms no self-borrow cycle. Keep its

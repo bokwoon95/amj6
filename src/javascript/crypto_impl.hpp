@@ -38,6 +38,7 @@ namespace safe = amj::safe;
 // service-level context/loop borrows; expired JS carriers report an error.
 // After shutdown(), repeated shutdown()/destruction do not access QuickJS.
 struct Crypto {
+    safe::BorrowTracker<Crypto> borrowTracker = {};
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
     std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};

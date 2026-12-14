@@ -40,7 +40,7 @@ const std::error_category& uvErrorCategory() noexcept {
 
 std::expected<Owned<UvLoop>, std::error_code> UvLoop::create() noexcept {
     try {
-        Owned<UvLoop> uvLoop(std::make_unique<UvLoop>());
+        Owned<UvLoop> uvLoop(std::unique_ptr<UvLoop>(new UvLoop()));
         const int status = uvLoop->initialize();
         if (status != 0) {
             return std::unexpected(std::error_code(status, uvErrorCategory()));
@@ -121,7 +121,7 @@ void UvLoop::destroy(UvLoop* uvLoop) noexcept {
 std::expected<Owned<UvTimerHandle>, std::error_code> UvTimerHandle::create(Borrowed<UvLoop> uvLoop,
     Any userData) noexcept {
     try {
-        Owned<UvTimerHandle> uvTimerHandle(std::make_unique<UvTimerHandle>());
+        Owned<UvTimerHandle> uvTimerHandle(std::unique_ptr<UvTimerHandle>(new UvTimerHandle()));
         uvTimerHandle->uvLoop = uvLoop.weak();
         uvTimerHandle->userData = std::move(userData);
         // Finish allocation before the native acquisition/commit operation.
@@ -176,7 +176,7 @@ std::expected<Owned<UvPollHandle>, std::error_code> UvPollHandle::create(Borrowe
     // NOLINTNEXTLINE(misc-include-cleaner)
     uv_os_sock_t socket, Any userData) noexcept {
     try {
-        Owned<UvPollHandle> uvPollHandle(std::make_unique<UvPollHandle>());
+        Owned<UvPollHandle> uvPollHandle(std::unique_ptr<UvPollHandle>(new UvPollHandle()));
         uvPollHandle->uvLoop = uvLoop.weak();
         uvPollHandle->userData = std::move(userData);
         uvPollHandle->selfPtr = Any(uvPollHandle.get());
@@ -228,7 +228,7 @@ void UvPollHandle::destroy(UvPollHandle* uvPollHandle) noexcept {
 std::expected<Owned<UvAsyncHandle>, std::error_code> UvAsyncHandle::create(Borrowed<UvLoop> uvLoop,
     uv_async_cb uvAsyncCallback, Any userData) noexcept {
     try {
-        Owned<UvAsyncHandle> uvAsyncHandle(std::make_unique<UvAsyncHandle>());
+        Owned<UvAsyncHandle> uvAsyncHandle(std::unique_ptr<UvAsyncHandle>(new UvAsyncHandle()));
         uvAsyncHandle->uvLoop = uvLoop.weak();
         uvAsyncHandle->userData = std::move(userData);
         uvAsyncHandle->selfPtr = Any(uvAsyncHandle.get());

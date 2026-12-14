@@ -27,6 +27,7 @@ struct ConsoleData {
 
 struct ConsoleSink {
     std::function<void(ConsoleData)> callback = {};
+    safe::BorrowTracker<ConsoleSink> borrowTracker = {};
 };
 
 // JS arguments: level (log/debug/info/warn/error) and already-formatted text.

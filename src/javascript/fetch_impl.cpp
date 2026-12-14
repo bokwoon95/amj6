@@ -555,7 +555,7 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
 
 std::expected<safe::Owned<FetchClient>, errors::Error>
 FetchClient::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-    safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<errors::Error> pendingError,
+    safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<PendingError> pendingError,
     std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs) {
     if (!quickJSContext || !uvLoop || !pendingError || !jsExecutePendingJobs) {
         return std::unexpected(errors::message(
@@ -919,7 +919,7 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
 }
 
 FetchClient::FetchClient(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-    safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<errors::Error> pendingError)
+    safe::Borrowed<safe::UvLoop> uvLoop, safe::Borrowed<PendingError> pendingError)
     : pendingError(std::move(pendingError)), quickJSContext(std::move(quickJSContext)),
       uvLoop(std::move(uvLoop)) {}
 

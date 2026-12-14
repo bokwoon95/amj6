@@ -56,6 +56,7 @@ struct Timeout {
         void close() noexcept;
     };
 
+    safe::BorrowTracker<Timeout> borrowTracker = {};
     safe::Borrowed<safe::QuickJSContext> quickJSContext = {};
     safe::Borrowed<safe::UvLoop> uvLoop = {};
     std::function<void(safe::Borrowed<safe::QuickJSContext>)> jsExecutePendingJobs = {};

@@ -2,15 +2,18 @@
 
 #include <cpptrace/basic.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <iostream>
 #include <ostream>
 #include <source_location>
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <variant>
 
 namespace amj::safe {
@@ -111,6 +114,59 @@ void printStackTrace(std::ostream& out, size_t skip, size_t maxDepth) noexcept {
     } catch (...) {
         std::fputs("exception thrown\n", stderr);
     }
+}
+
+Borrower::Borrower() noexcept : previous(this), next(this) {}
+
+Borrower::Borrower(std::source_location sourceLocation, Borrower& previous) noexcept
+    : sourceLocation(sourceLocation), previous(&previous), next(previous.next) {
+    this->previous->next = this;
+    next->previous = this;
+}
+
+Borrower::~Borrower() noexcept {
+    previous->next = next;
+    next->previous = previous;
+}
+
+Borrower::Borrower(Borrower&& other) noexcept : Borrower() {
+    *this = std::move(other);
+}
+
+Borrower& Borrower::operator=(Borrower&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    // Unlink first: the two nodes may be neighbors in the same list.
+    reset();
+    sourceLocation = other.sourceLocation;
+    if (other.next != &other) {
+        previous = std::exchange(other.previous, &other);
+        next = std::exchange(other.next, &other);
+        previous->next = this;
+        next->previous = this;
+    }
+    return *this;
+}
+
+void Borrower::reset() noexcept {
+    previous->next = next;
+    next->previous = previous;
+    previous = this;
+    next = this;
+}
+
+void Borrower::checkEmpty(std::source_location sourceLocation) const noexcept {
+    if (next == this) {
+        return;
+    }
+    print(std::cerr, std::to_array<PrintArg>({sourceLocation,
+                         ": released owned resource with outstanding borrowers:\n"}));
+    for (const Borrower* borrower = next; borrower != this; borrower = borrower->next) {
+        print(std::cerr, std::to_array<PrintArg>({"- ", borrower->sourceLocation, "\n"}));
+    }
+    printStackTrace(std::cerr, 1, 30);
+    std::terminate();
 }
 
 } // namespace amj::safe

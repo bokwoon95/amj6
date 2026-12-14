@@ -22,7 +22,7 @@ namespace amj::safe {
 // Application storage belongs in userData, which must not retain self-borrows or
 // dependencies requiring this resource to close before they can be released.
 struct QuickJSRuntime {
-    QuickJSRuntime() noexcept = default;
+    BorrowTracker<QuickJSRuntime> borrowTracker = {};
     ~QuickJSRuntime() = default;
     QuickJSRuntime(const QuickJSRuntime&) = delete;
     QuickJSRuntime& operator=(const QuickJSRuntime&) = delete;
@@ -30,16 +30,20 @@ struct QuickJSRuntime {
     QuickJSRuntime& operator=(QuickJSRuntime&&) = delete;
 
     [[nodiscard]] static std::expected<Owned<QuickJSRuntime>, std::error_code> create() noexcept;
-    static void destroy(QuickJSRuntime* quickJSRuntime) noexcept;
 
     JSRuntime* nativeHandle = nullptr; // Owned; released by JS_FreeRuntime.
     bool closing = false;
     Any selfPtr = {};
     Any userData = {};
+
+private:
+    friend class Owned<QuickJSRuntime>;
+    QuickJSRuntime() noexcept = default;
+    static void destroy(QuickJSRuntime* quickJSRuntime) noexcept;
 };
 
 struct QuickJSContext {
-    QuickJSContext() noexcept = default;
+    BorrowTracker<QuickJSContext> borrowTracker = {};
     ~QuickJSContext() = default;
     QuickJSContext(const QuickJSContext&) = delete;
     QuickJSContext& operator=(const QuickJSContext&) = delete;
@@ -48,7 +52,6 @@ struct QuickJSContext {
 
     [[nodiscard]] static std::expected<Owned<QuickJSContext>, std::error_code>
     create(Borrowed<QuickJSRuntime> quickJSRuntime) noexcept;
-    static void destroy(QuickJSContext* quickJSContext) noexcept;
 
     // Locks the native context's stored Weak, terminating on invalid/expired
     // metadata. Prefer passing existing context borrows internally.
@@ -59,6 +62,11 @@ struct QuickJSContext {
     bool closing = false;
     Any selfPtr = {};
     Any userData = {};
+
+private:
+    friend class Owned<QuickJSContext>;
+    QuickJSContext() noexcept = default;
+    static void destroy(QuickJSContext* quickJSContext) noexcept;
 };
 
 // Retains a tracked context borrow, including for callback-local values. Copies
