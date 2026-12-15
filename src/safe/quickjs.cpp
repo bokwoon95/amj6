@@ -118,9 +118,10 @@ QuickJSValue::~QuickJSValue() noexcept {
     }
 }
 
-QuickJSValue::QuickJSValue(const QuickJSValue& other) noexcept {
-    if (other.quickJSContext) {
-        quickJSContext = other.quickJSContext.borrow();
+QuickJSValue::QuickJSValue(const QuickJSValue& other) noexcept
+    : quickJSContext(other.quickJSContext ? other.quickJSContext.borrow()
+                                          : Borrowed<QuickJSContext>()) {
+    if (quickJSContext) {
         jsValue = JS_DupValue(quickJSContext->nativeHandle, other.jsValue);
     }
 }

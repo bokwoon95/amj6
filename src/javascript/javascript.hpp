@@ -84,8 +84,9 @@ struct JSONValue { // NOLINT(bugprone-exception-escape)
 std::optional<std::string> jsstring(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     JSValueConst value);
 
-// Returns nullopt on failure with a pending JS exception.
-std::optional<std::string> jsToString(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+// Returns nullopt on failure with a pending JS exception. Conversion may run
+// JavaScript; the caller's borrow must remain active even during callbacks.
+std::optional<std::string> jsToString(const safe::Borrowed<safe::QuickJSContext>& quickJSContext,
     JSValueConst jsValueConst);
 
 // Returns nullopt on failure with a pending JS exception.

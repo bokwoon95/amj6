@@ -166,7 +166,7 @@ std::optional<std::string> jsstring(safe::Borrowed<safe::QuickJSContext> quickJS
     return std::string(text, length);
 }
 
-std::optional<std::string> jsToString(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+std::optional<std::string> jsToString(const safe::Borrowed<safe::QuickJSContext>& quickJSContext,
     JSValueConst jsValueConst) {
     if (JS_IsException(jsValueConst)) {
         return std::nullopt;

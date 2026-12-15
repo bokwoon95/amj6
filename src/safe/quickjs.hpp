@@ -6,6 +6,7 @@
 
 #include <expected>
 #include <memory>
+#include <source_location>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -88,10 +89,14 @@ class QuickJSValue {
 public:
     QuickJSValue() noexcept = default;
 
-    QuickJSValue(Borrowed<QuickJSContext> quickJSContext, JSValue jsValue) noexcept
+    QuickJSValue(const Borrowed<QuickJSContext>& quickJSContext, JSValue jsValue,
+        std::source_location sourceLocation) noexcept
+        : quickJSContext(quickJSContext.borrow(sourceLocation)), jsValue(jsValue) {}
+
+    QuickJSValue(Borrowed<QuickJSContext>&& quickJSContext, JSValue jsValue) noexcept
         : quickJSContext(std::move(quickJSContext)), jsValue(jsValue) {
         std::ignore = this->quickJSContext.get(); // Make sure quickJSContext is valid.
-    };
+    }
 
     ~QuickJSValue() noexcept;
     QuickJSValue(const QuickJSValue& other) noexcept;
