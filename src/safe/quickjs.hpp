@@ -6,7 +6,6 @@
 
 #include <expected>
 #include <memory>
-#include <source_location>
 #include <system_error>
 #include <tuple>
 #include <utility>
@@ -79,8 +78,8 @@ private:
     QuickJSContext() noexcept = default;
 };
 
-// Retains a tracked context borrow, including for callback-local values. Copies
-// duplicate the JS reference and borrow; release() transfers the JS reference and
+// Retains a tracked context borrow only for refcounted values. Copies duplicate
+// the JS reference and borrow when present; release() transfers the JS value and
 // ends this borrow. JS-owned carrier payloads must not retain context borrows:
 // context/runtime destruction may be needed to run their finalizers. Shut services
 // down while QuickJS lives, then finalize carriers before destroying services;
@@ -89,13 +88,14 @@ class QuickJSValue {
 public:
     QuickJSValue() noexcept = default;
 
-    QuickJSValue(const Borrowed<QuickJSContext>& quickJSContext, JSValue jsValue,
-        std::source_location sourceLocation) noexcept
-        : quickJSContext(quickJSContext.borrow(sourceLocation)), jsValue(jsValue) {}
-
-    QuickJSValue(Borrowed<QuickJSContext>&& quickJSContext, JSValue jsValue) noexcept
-        : quickJSContext(std::move(quickJSContext)), jsValue(jsValue) {
-        std::ignore = this->quickJSContext.get(); // Make sure quickJSContext is valid.
+    QuickJSValue(Borrowed<QuickJSContext> quickJSContext, JSValue jsValue) noexcept
+        : jsValue(jsValue) {
+        std::ignore = quickJSContext.get();
+        if (JS_VALUE_HAS_REF_COUNT(jsValue)) {
+            this->quickJSContext = std::move(quickJSContext);
+        } else {
+            quickJSContext.reset();
+        }
     }
 
     ~QuickJSValue() noexcept;

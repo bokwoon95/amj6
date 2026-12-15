@@ -137,7 +137,8 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         JSValue errorValue = JS_NULL;
         if (JS_IsException(output.get())) {
             errorValue = JS_GetException(quickJSContext->nativeHandle);
-            if (!setstringfield(quickJSContext.borrow(), errorValue, "name", "OperationError")) {
+            if (!jsDefineStringProperty(quickJSContext.borrow(), errorValue, "name",
+                    "OperationError")) {
                 JS_FreeValue(quickJSContext->nativeHandle, errorValue);
                 errorValue = JS_GetException(quickJSContext->nativeHandle);
             }
@@ -249,9 +250,9 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
             if (JS_IsException(error.get())) {
                 return JS_EXCEPTION;
             }
-            if (!setstringfield(quickJSContext.borrow(), error.get(), "name",
+            if (!jsDefineStringProperty(quickJSContext.borrow(), error.get(), "name",
                     "TypeMismatchError") ||
-                !setstringfield(quickJSContext.borrow(), error.get(), "message",
+                !jsDefineStringProperty(quickJSContext.borrow(), error.get(), "message",
                     "getRandomValues requires an integer typed array")) {
                 return JS_EXCEPTION;
             }
@@ -280,9 +281,9 @@ JSValue cryptoGetRandomValues(JSContext* jsContext, JSValueConst /* thisValue */
             if (JS_IsException(error.get())) {
                 return JS_EXCEPTION;
             }
-            if (!setstringfield(quickJSContext.borrow(), error.get(), "name",
+            if (!jsDefineStringProperty(quickJSContext.borrow(), error.get(), "name",
                     "QuotaExceededError") ||
-                !setstringfield(quickJSContext.borrow(), error.get(), "message",
+                !jsDefineStringProperty(quickJSContext.borrow(), error.get(), "message",
                     "getRandomValues exceeds 65536 bytes")) {
                 return JS_EXCEPTION;
             }
@@ -334,7 +335,7 @@ JSValue cryptoDigest(safe::Borrowed<safe::QuickJSContext> quickJSContext,
             return JS_ThrowTypeError(quickJSContext->nativeHandle,
                 "cryptoDigest requires an algorithm, Uint8Array, and completion callback");
         }
-        const std::optional<std::string> algorithm = jsstring(quickJSContext.borrow(), argv[0]);
+        const std::optional<std::string> algorithm = jsToString(quickJSContext.borrow(), argv[0]);
         if (!algorithm.has_value()) {
             return JS_EXCEPTION;
         }

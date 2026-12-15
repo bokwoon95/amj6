@@ -1,6 +1,7 @@
 #pragma once
 
 #include "safe/quickjs.hpp"
+#include "safe/safe.hpp"
 
 #include <cstdint>
 #include <quickjs.h>
@@ -79,14 +80,10 @@ struct JSONValue { // NOLINT(bugprone-exception-escape)
         value = nullptr;
 };
 
-// Converts to UTF-8 without type validation or size limits. Returns nullopt on
-// failure with a pending JS exception. Check JS_IsString() first if coercion is unwanted.
-std::optional<std::string> jsstring(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-    JSValueConst value);
-
-// Returns nullopt on failure with a pending JS exception. Conversion may run
-// JavaScript; the caller's borrow must remain active even during callbacks.
-std::optional<std::string> jsToString(const safe::Borrowed<safe::QuickJSContext>& quickJSContext,
+// Converts to UTF-8 without type validation or size limits. Check JS_IsString()
+// first if coercion is unwanted. Returns nullopt for JS_EXCEPTION or on conversion
+// failure. Owns a context borrow across conversion, which may run JavaScript callbacks.
+std::optional<std::string> jsToString(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     JSValueConst jsValueConst);
 
 // Returns nullopt on failure with a pending JS exception.
@@ -95,8 +92,8 @@ std::optional<uint32_t> jsToUint32(safe::Borrowed<safe::QuickJSContext> quickJSC
 
 // Defines an own, writable/enumerable/configurable string property.
 // Returns false with a pending JS exception on failure.
-bool setstringfield(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst object,
-    const char* key, std::string_view value);
+bool jsDefineStringProperty(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    JSValueConst object, const char* key, std::string_view value);
 
 bool equalFoldASCII(std::string_view left, std::string_view right);
 

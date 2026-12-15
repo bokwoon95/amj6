@@ -123,6 +123,8 @@ QuickJSValue::QuickJSValue(const QuickJSValue& other) noexcept
                                           : Borrowed<QuickJSContext>()) {
     if (quickJSContext) {
         jsValue = JS_DupValue(quickJSContext->nativeHandle, other.jsValue);
+    } else {
+        jsValue = other.jsValue;
     }
 }
 
@@ -131,7 +133,7 @@ QuickJSValue& QuickJSValue::operator=(const QuickJSValue& other) noexcept {
         return *this;
     }
     Borrowed<QuickJSContext> borrowedQuickJSContext;
-    JSValue duplicatedJSValue = JS_UNDEFINED;
+    JSValue duplicatedJSValue = other.jsValue;
     if (other.quickJSContext) {
         borrowedQuickJSContext = other.quickJSContext.borrow();
         duplicatedJSValue = JS_DupValue(borrowedQuickJSContext->nativeHandle, other.jsValue);

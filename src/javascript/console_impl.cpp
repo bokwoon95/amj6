@@ -30,7 +30,7 @@ JSValue consoleWrite(JSContext* nativeContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(quickJSContext->nativeHandle,
                 "consoleWrite level and text must be strings");
         }
-        const std::optional<std::string> level = jsstring(quickJSContext.borrow(), argv[0]);
+        const std::optional<std::string> level = jsToString(quickJSContext.borrow(), argv[0]);
         if (!level.has_value()) {
             return JS_EXCEPTION;
         }
@@ -49,7 +49,7 @@ JSValue consoleWrite(JSContext* nativeContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(quickJSContext->nativeHandle,
                 "consoleWrite level must be log, debug, info, warn, or error");
         }
-        const std::optional<std::string> text = jsstring(quickJSContext.borrow(), argv[1]);
+        const std::optional<std::string> text = jsToString(quickJSContext.borrow(), argv[1]);
         if (!text.has_value()) {
             return JS_EXCEPTION;
         }
@@ -59,8 +59,10 @@ JSValue consoleWrite(JSContext* nativeContext, JSValueConst /* thisValue */, int
         if (consoleDataPointer == nullptr) {
             return JS_EXCEPTION;
         }
-        const safe::Borrowed<ConsoleSink>& consoleSink =
-            static_cast<const safe::Any*>(consoleDataPointer)->cast<safe::Borrowed<ConsoleSink>>();
+        const safe::Borrowed<ConsoleSink> consoleSink =
+            static_cast<const safe::Any*>(consoleDataPointer)
+                ->cast<safe::Borrowed<ConsoleSink>>()
+                .borrow();
         consoleSink->callback(consoleData);
         return JS_UNDEFINED;
     } catch (const std::bad_alloc&) {

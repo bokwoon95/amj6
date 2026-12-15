@@ -31,7 +31,6 @@
 #include <mutex>
 #include <new>
 #include <optional>
-#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -79,16 +78,16 @@ std::optional<FetchRequest> FetchRequest::create(
     FetchRequest fetchRequest;
 
     // Get method string.
-    const safe::QuickJSValue methodJSValue(quickJSContext,
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "method"),
-        std::source_location::current());
+    const safe::QuickJSValue methodJSValue(quickJSContext.borrow(),
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "method"));
     if (JS_IsException(methodJSValue.get())) {
         return std::nullopt;
     }
     if (JS_IsUndefined(methodJSValue.get())) {
         fetchRequest.method = "GET";
     } else {
-        const std::optional<std::string> method = jsToString(quickJSContext, methodJSValue.get());
+        const std::optional<std::string> method =
+            jsToString(quickJSContext.borrow(), methodJSValue.get());
         if (!method.has_value()) {
             return std::nullopt;
         }
@@ -106,10 +105,9 @@ std::optional<FetchRequest> FetchRequest::create(
     }
 
     // Get url string.
-    const std::optional<std::string> url = jsToString(quickJSContext,
-        safe::QuickJSValue(quickJSContext,
-            JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "url"),
-            std::source_location::current())
+    const std::optional<std::string> url = jsToString(quickJSContext.borrow(),
+        safe::QuickJSValue(quickJSContext.borrow(),
+            JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "url"))
             .get());
     if (!url.has_value()) {
         return std::nullopt;
@@ -135,9 +133,8 @@ std::optional<FetchRequest> FetchRequest::create(
     fetchRequest.url = url.value();
 
     // Get headers array.
-    const safe::QuickJSValue headersJSValue(quickJSContext,
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "headers"),
-        std::source_location::current());
+    const safe::QuickJSValue headersJSValue(quickJSContext.borrow(),
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "headers"));
     if (JS_IsException(headersJSValue.get())) {
         return std::nullopt;
     }
@@ -150,17 +147,15 @@ std::optional<FetchRequest> FetchRequest::create(
             return std::nullopt;
         }
         const std::optional<uint32_t> headersLength = jsToUint32(quickJSContext.borrow(),
-            safe::QuickJSValue(quickJSContext,
-                JS_GetPropertyStr(quickJSContext->nativeHandle, headersJSValue.get(), "length"),
-                std::source_location::current())
+            safe::QuickJSValue(quickJSContext.borrow(),
+                JS_GetPropertyStr(quickJSContext->nativeHandle, headersJSValue.get(), "length"))
                 .get());
         if (!headersLength.has_value()) {
             return std::nullopt;
         }
         for (uint32_t index = 0; index < headersLength.value(); index++) {
-            const safe::QuickJSValue headerJSValue(quickJSContext,
-                JS_GetPropertyUint32(quickJSContext->nativeHandle, headersJSValue.get(), index),
-                std::source_location::current());
+            const safe::QuickJSValue headerJSValue(quickJSContext.borrow(),
+                JS_GetPropertyUint32(quickJSContext->nativeHandle, headersJSValue.get(), index));
             if (JS_IsException(headerJSValue.get())) {
                 return std::nullopt;
             }
@@ -171,9 +166,8 @@ std::optional<FetchRequest> FetchRequest::create(
             }
             // Make sure header array has at least two elements.
             const std::optional<uint32_t> headerLength = jsToUint32(quickJSContext.borrow(),
-                safe::QuickJSValue(quickJSContext,
-                    JS_GetPropertyStr(quickJSContext->nativeHandle, headerJSValue.get(), "length"),
-                    std::source_location::current())
+                safe::QuickJSValue(quickJSContext.borrow(),
+                    JS_GetPropertyStr(quickJSContext->nativeHandle, headerJSValue.get(), "length"))
                     .get());
             if (!headerLength.has_value()) {
                 return std::nullopt;
@@ -186,10 +180,9 @@ std::optional<FetchRequest> FetchRequest::create(
                 return std::nullopt;
             }
             // Get header name.
-            const std::optional<std::string> headerName = jsToString(quickJSContext,
-                safe::QuickJSValue(quickJSContext,
-                    JS_GetPropertyUint32(quickJSContext->nativeHandle, headerJSValue.get(), 0),
-                    std::source_location::current())
+            const std::optional<std::string> headerName = jsToString(quickJSContext.borrow(),
+                safe::QuickJSValue(quickJSContext.borrow(),
+                    JS_GetPropertyUint32(quickJSContext->nativeHandle, headerJSValue.get(), 0))
                     .get());
             if (!headerName.has_value()) {
                 return std::nullopt;
@@ -210,10 +203,9 @@ std::optional<FetchRequest> FetchRequest::create(
                 return std::nullopt;
             }
             // Get header value.
-            const std::optional<std::string> headerValue = jsToString(quickJSContext,
-                safe::QuickJSValue(quickJSContext,
-                    JS_GetPropertyUint32(quickJSContext->nativeHandle, headerJSValue.get(), 1),
-                    std::source_location::current())
+            const std::optional<std::string> headerValue = jsToString(quickJSContext.borrow(),
+                safe::QuickJSValue(quickJSContext.borrow(),
+                    JS_GetPropertyUint32(quickJSContext->nativeHandle, headerJSValue.get(), 1))
                     .get());
             if (!headerValue.has_value()) {
                 return std::nullopt;
@@ -294,9 +286,8 @@ std::optional<FetchRequest> FetchRequest::create(
     }
 
     // Get body string or byte array.
-    const safe::QuickJSValue bodyJSValue(quickJSContext,
-        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "body"),
-        std::source_location::current());
+    const safe::QuickJSValue bodyJSValue(quickJSContext.borrow(),
+        JS_GetPropertyStr(quickJSContext->nativeHandle, jsValueConst, "body"));
     if (JS_IsException(bodyJSValue.get())) {
         return std::nullopt;
     }
@@ -308,7 +299,8 @@ std::optional<FetchRequest> FetchRequest::create(
             return std::nullopt;
         }
         if (JS_IsString(bodyJSValue.get())) {
-            const std::optional<std::string> body = jsToString(quickJSContext, bodyJSValue.get());
+            const std::optional<std::string> body =
+                jsToString(quickJSContext.borrow(), bodyJSValue.get());
             if (!body.has_value()) {
                 return std::nullopt;
             }
@@ -320,10 +312,9 @@ std::optional<FetchRequest> FetchRequest::create(
         } else if (JS_GetTypedArrayType(bodyJSValue.get()) == JS_TYPED_ARRAY_UINT8) {
             std::size_t offset = 0;
             std::size_t length = 0;
-            const safe::QuickJSValue arrayBufferJSValue(quickJSContext,
+            const safe::QuickJSValue arrayBufferJSValue(quickJSContext.borrow(),
                 JS_GetTypedArrayBuffer(quickJSContext->nativeHandle, bodyJSValue.get(), &offset,
-                    &length, nullptr),
-                std::source_location::current());
+                    &length, nullptr));
             if (JS_IsException(arrayBufferJSValue.get())) {
                 return std::nullopt;
             }

@@ -152,21 +152,7 @@ JSValue JSONValue::toJSValue(safe::Borrowed<safe::QuickJSContext> quickJSContext
     }
 }
 
-std::optional<std::string> jsstring(safe::Borrowed<safe::QuickJSContext> quickJSContext,
-    JSValueConst value) {
-    std::size_t length = 0;
-    const char* text = JS_ToCStringLen(quickJSContext->nativeHandle, &length, value);
-    if (text == nullptr) {
-        return std::nullopt;
-    }
-    const auto release = [&quickJSContext](const char* data) {
-        JS_FreeCString(quickJSContext->nativeHandle, data);
-    };
-    const std::unique_ptr<const char, decltype(release)> ownedText(text, release);
-    return std::string(text, length);
-}
-
-std::optional<std::string> jsToString(const safe::Borrowed<safe::QuickJSContext>& quickJSContext,
+std::optional<std::string> jsToString(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     JSValueConst jsValueConst) {
     if (JS_IsException(jsValueConst)) {
         return std::nullopt;
@@ -196,8 +182,8 @@ std::optional<uint32_t> jsToUint32(safe::Borrowed<safe::QuickJSContext> quickJSC
     return num;
 }
 
-bool setstringfield(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst object,
-    const char* key, std::string_view value) {
+bool jsDefineStringProperty(safe::Borrowed<safe::QuickJSContext> quickJSContext,
+    JSValueConst object, const char* key, std::string_view value) {
     const JSValue text = JS_NewStringLen(quickJSContext->nativeHandle, value.data(), value.size());
     if (JS_IsException(text)) {
         return false;

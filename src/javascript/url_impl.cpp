@@ -38,7 +38,7 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "urlParse: arg0: input not a string");
         }
-        const std::optional<std::string> input = jsstring(quickJSContext.borrow(), argv[0]);
+        const std::optional<std::string> input = jsToString(quickJSContext.borrow(), argv[0]);
         if (!input.has_value()) {
             return JS_EXCEPTION;
         }
@@ -52,7 +52,7 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
             if (!JS_IsString(argv[1])) {
                 return JS_ThrowTypeError(jsContext, "urlParse: arg1: base is not a string");
             }
-            const std::optional<std::string> base = jsstring(quickJSContext.borrow(), argv[1]);
+            const std::optional<std::string> base = jsToString(quickJSContext.borrow(), argv[1]);
             if (!base.has_value()) {
                 return JS_EXCEPTION;
             }
@@ -126,7 +126,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg0: href not a string");
         }
-        const std::optional<std::string> href = jsstring(quickJSContext.borrow(), argv[0]);
+        const std::optional<std::string> href = jsToString(quickJSContext.borrow(), argv[0]);
         if (!href.has_value()) {
             return JS_EXCEPTION;
         }
@@ -138,7 +138,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[1])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg1: component not a string");
         }
-        const std::optional<std::string> component = jsstring(quickJSContext.borrow(), argv[1]);
+        const std::optional<std::string> component = jsToString(quickJSContext.borrow(), argv[1]);
         if (!component.has_value()) {
             return JS_EXCEPTION;
         }
@@ -151,7 +151,7 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[2])) {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg2: value not a string");
         }
-        const std::optional<std::string> value = jsstring(quickJSContext.borrow(), argv[2]);
+        const std::optional<std::string> value = jsToString(quickJSContext.borrow(), argv[2]);
         if (!value.has_value()) {
             return JS_EXCEPTION;
         }
@@ -262,7 +262,7 @@ JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int
         if (!JS_IsString(argv[0])) {
             return JS_ThrowTypeError(jsContext, "queryStringParse: arg0: queryString not a string");
         }
-        const std::optional<std::string> queryString = jsstring(quickJSContext.borrow(), argv[0]);
+        const std::optional<std::string> queryString = jsToString(quickJSContext.borrow(), argv[0]);
         if (!queryString.has_value()) {
             return JS_EXCEPTION;
         }
@@ -363,7 +363,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                     "queryStringify: arg0: entries[%zu][0] must be a string", index);
             }
             const std::optional<std::string> name =
-                jsstring(quickJSContext.borrow(), nameJSValue.get());
+                jsToString(quickJSContext.borrow(), nameJSValue.get());
             if (!name.has_value()) {
                 return JS_EXCEPTION;
             }
@@ -383,7 +383,7 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
                     "queryStringify: arg0: entries[%zu][1] must be a string", index);
             }
             const std::optional<std::string> value =
-                jsstring(quickJSContext.borrow(), valueJSValue.get());
+                jsToString(quickJSContext.borrow(), valueJSValue.get());
             if (!value.has_value()) {
                 return JS_EXCEPTION;
             }

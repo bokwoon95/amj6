@@ -95,7 +95,7 @@ protected:
         }
         const safe::QuickJSValue exception(exceptionContext.borrow(), exceptionValue);
         const std::optional<std::string> message =
-            jsstring(exceptionContext.borrow(), exception.get());
+            jsToString(exceptionContext.borrow(), exception.get());
         std::string diagnostic = "JavaScript test failed";
         if (message.has_value()) {
             diagnostic += ": " + message.value();
@@ -111,7 +111,7 @@ protected:
                     JS_GetException(exceptionContext->nativeHandle));
             } else if (JS_IsString(stack.get())) {
                 const std::optional<std::string> stackText =
-                    jsstring(exceptionContext.borrow(), stack.get());
+                    jsToString(exceptionContext.borrow(), stack.get());
                 if (stackText.has_value()) {
                     diagnostic += "\n" + stackText.value();
                 } else {
