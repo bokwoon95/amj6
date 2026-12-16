@@ -12,7 +12,7 @@
 #include <ada/implementation.h>
 #include <ada/url_aggregator.h>
 #include <curl/curl.h>
-#include <curl/easy.h>
+#include <curl/easy.h> // IWYU pragma: keep
 #include <curl/header.h>
 #include <curl/multi.h>
 #include <quickjs.h>
