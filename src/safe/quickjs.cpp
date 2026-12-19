@@ -10,7 +10,6 @@
 #include <iostream>
 #include <memory>
 #include <new>
-#include <optional>
 #include <source_location>
 #include <system_error>
 #include <utility>
@@ -92,24 +91,20 @@ Borrowed<QuickJSContext> QuickJSContext::borrow(JSContext* jsContext) noexcept {
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    std::optional<Borrowed<QuickJSContext>> contextResult =
+    Borrowed<QuickJSContext> quickJSContext =
         static_cast<const Any*>(JS_GetContextOpaque(jsContext))
-            ->cast<Weak<QuickJSContext>>()
-            .lock();
-    if (!contextResult.has_value()) {
+            ->cast<WeakOwned<QuickJSContext>>()
+            .tryBorrow(std::source_location::current());
+    if (!quickJSContext) {
         print(std::cerr, std::to_array<PrintArg>({std::source_location::current(),
                              ": expired or closing QuickJS context\n"}));
         printStackTrace(std::cerr, 1, 30);
         std::terminate();
     }
-    try {
-        if (contextResult.value()->nativeHandle != jsContext) {
-            std::terminate(); // A different context's opaque slot was installed.
-        }
-        return std::move(contextResult.value());
-    } catch (...) {
-        std::terminate(); // Checked above; no exception may cross the native adapter.
+    if (quickJSContext->nativeHandle != jsContext) {
+        std::terminate(); // A different context's opaque slot was installed.
     }
+    return quickJSContext;
 }
 
 QuickJSValue::~QuickJSValue() noexcept {

@@ -42,11 +42,11 @@ namespace {
 struct DigestWork {
     uv_work_t uvWork = {};
 
-    safe::Weak<Crypto> crypto = {}; // Only read/written on the owner thread.
+    safe::WeakOwned<Crypto> crypto = {}; // Only read/written on the owner thread.
 
     bool detached = false;
 
-    safe::Weak<safe::UvLoop> uvLoop = {}; // Native completion owns only the work storage.
+    safe::WeakOwned<safe::UvLoop> uvLoop = {}; // Native completion owns only the work storage.
 
     const EVP_MD* digestType = nullptr;
 
@@ -68,16 +68,16 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
         }
         const std::unique_ptr<safe::Any> userData(static_cast<safe::Any*>(uvWork->data));
         DigestWork& digestWork = userData->cast<DigestWork>();
-        std::optional<safe::Borrowed<safe::UvLoop>> loopResult = digestWork.uvLoop.lock();
-        if (!loopResult.has_value()) {
+        const safe::Borrowed<safe::UvLoop> uvLoop =
+            digestWork.uvLoop.tryBorrow(std::source_location::current());
+        if (!uvLoop) {
             if (!digestWork.detached) {
                 std::terminate();
             }
             // UvLoop::destroy is draining this native request. Its storage stays
-            // alive until uv_run finishes, but it no longer accepts weak locks.
+            // alive until uv_run finishes, but it no longer accepts new borrows.
             return;
         }
-        const safe::Borrowed<safe::UvLoop> uvLoop = std::move(loopResult.value());
         if (uvLoop->pendingWork <= 0) {
             std::terminate();
         }
@@ -89,12 +89,11 @@ void digestDidFinish(uv_work_t* uvWork, int status) noexcept {
             uvLoop->detachedWork--;
             return; // Shutdown detached this request; no JS dependencies remain.
         }
-        std::optional<safe::Borrowed<Crypto>> cryptoResult =
-            digestWork.crypto.lock(std::source_location::current());
-        if (!cryptoResult.has_value()) {
+        const safe::Borrowed<Crypto> crypto =
+            digestWork.crypto.tryBorrow(std::source_location::current());
+        if (!crypto) {
             std::terminate(); // shutdown must detach every pending request.
         }
-        const safe::Borrowed<Crypto> crypto = std::move(cryptoResult.value());
         if (this_thread::get_id() != crypto->ownerThreadID) {
             std::terminate();
         }
@@ -501,14 +500,13 @@ JSModuleDef* createCryptoImplModule(safe::Borrowed<safe::QuickJSContext> quickJS
                     if (cryptoData == nullptr) {
                         return JS_EXCEPTION;
                     }
-                    std::optional<safe::Borrowed<Crypto>> cryptoResult =
+                    const safe::Borrowed<Crypto> crypto =
                         static_cast<const safe::Any*>(cryptoData)
-                            ->cast<safe::Weak<Crypto>>()
-                            .lock(std::source_location::current());
-                    if (!cryptoResult.has_value()) {
+                            ->cast<safe::WeakOwned<Crypto>>()
+                            .tryBorrow(std::source_location::current());
+                    if (!crypto) {
                         return JS_ThrowInternalError(jsContext, "Crypto owner has expired");
                     }
-                    const safe::Borrowed<Crypto> crypto = std::move(cryptoResult.value());
                     return cryptoDigest(quickJSContext.borrow(), thisValue, argc, argv,
                         crypto.borrow());
                 };

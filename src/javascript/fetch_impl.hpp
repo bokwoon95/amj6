@@ -113,8 +113,8 @@ struct PendingError : errors::Error {
 };
 
 // Host-owned at a stable address. shutdown() closes registrations and releases
-// context dependencies. Callback/response payloads retain Weak<FetchClient>;
-// executing callbacks lock tracked borrows, and expired JS carriers report errors.
+// context dependencies. Callback/response payloads retain WeakOwned<FetchClient>;
+// executing callbacks acquire tracked borrows, and expired JS carriers report errors.
 // Failed creation can still leave native-only deferred closures to drain.
 class FetchClient {
 public:
@@ -186,7 +186,7 @@ struct FetchResponse {
     static JSValue close(JSContext* jsContext, JSValueConst thisValue, int argc,
         JSValueConst* argv);
 
-    // Locks the response's weak owner into fetchClient for the caller's operation.
+    // Borrows the response's fetch client for the caller's operation.
     static std::optional<std::reference_wrapper<FetchResponse>>
     fromThisValue(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValueConst thisValue,
         safe::Borrowed<FetchClient>& fetchClient);
@@ -202,13 +202,14 @@ struct FetchResponse {
     static JSValue getURL(JSContext* jsContext, JSValueConst thisValue, int argc,
         JSValueConst* argv);
 
-    safe::Weak<FetchClient> fetchClient = {};
+    safe::WeakOwned<FetchClient> fetchClient = {};
 
     uint64_t fetchStateID = 0;
 };
 
 // Registers amj:fetch_impl, exporting fetchClient with send(fetchRequest).
-// Stores Weak<FetchClient>; expired carriers report errors. Call once per context before fetch.js.
+// Stores WeakOwned<FetchClient>; expired carriers report errors.
+// Call once per context before fetch.js.
 // Returns a context-owned module, or nullptr with a pending exception.
 JSModuleDef* createFetchImplModule(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     safe::Borrowed<FetchClient> fetchClient);

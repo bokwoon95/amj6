@@ -107,16 +107,17 @@ carrier's cycle-marking arrangement after changing ownership: for a carrier that
 only refers to the host-owned object, use `.gc_mark = nullptr`.
 
 QuickJS has no general module-cleanup operation. The host calls native cleanup
-methods itself. Timeout, crypto, and fetch registrations store `safe::Weak<Service>`
-in JS-owned `safe::Any` carriers and native callback payloads. Each invocation locks
-an active tracked borrow; expired JS carriers report errors and expired native
-callbacks do no service work. Permanent registrations do not borrow their owner.
+methods itself. Timeout, crypto, and fetch registrations store `safe::WeakOwned<Service>`
+in JS-owned `safe::Any` carriers and native callback payloads. Each invocation
+uses `WeakOwned::tryBorrow()` to get a tracked borrow without acquiring ownership.
+An empty borrow signals expiration: JS carriers report errors and native callbacks
+do no service work. Permanent registrations do not borrow their owner.
 `safe::Owned<Service>` keeps each service at a stable address. Its embedded
 `safe::BorrowTracker<Service>` tracks active borrows without allocations or
 reference counting. Only the first `Owned::weak()` or `Borrowed::weak()` allocates
 a slot holding the service's address. The tracker owns the slot via `std::shared_ptr`;
 each weak handle observes it via `std::weak_ptr`. Owner reset releases the slot before
-native cleanup, so later `Weak::lock()` calls fail even if deletion is deferred.
+native cleanup, so `tryBorrow()` returns empty even if deletion is deferred.
 
 Console retains a tracked `Borrowed<ConsoleSink>` because the sink has no context
 or callback-registration dependencies and forms no self-borrow cycle. Keep its
@@ -124,9 +125,9 @@ owner alive until JS teardown finishes.
 
 All contexts must come from the `safe::QuickJSContext::create()` factory, which
 returns an owned resource. QuickJS runtime/context opaque slots are reserved for
-embedded Any storage containing `Weak<QuickJSRuntime>` / `Weak<QuickJSContext>`.
-The typed native adapter `safe::QuickJSContext::borrow(jsContext)` locks that weak reference
-and validates native context identity. Recover once at an actual QuickJS callback
+embedded Any storage containing `WeakOwned<QuickJSRuntime>` / `WeakOwned<QuickJSContext>`.
+The typed native adapter `safe::QuickJSContext::borrow(jsContext)` borrows through
+that weak reference and validates native context identity. Recover once at an actual QuickJS callback
 entry point; internal APIs and host completion hooks must propagate existing
 context borrows rather than recover them again. Native API calls still use native
 handles. No generic
@@ -175,7 +176,7 @@ All steps run on the thread owning the `JSRuntime*`, `JSContext*`, and `uv_loop_
    immediately. Only native storage, self-recovery metadata, and weak loop references
    survive until the close callbacks. Executing callbacks retain a local tracked
    service borrow until they return. Detached digest requests have weak loop references
-   and free their own storage even when the loop no longer accepts weak locks.
+   and free their own storage even after those references expire.
    Do not execute application JS during this drain.
 4. **Destroy QuickJS.** Release remaining host-owned JS values, reset every
    `Owned<QuickJSContext>`, then the `Owned<QuickJSRuntime>`.
@@ -260,20 +261,22 @@ before attachment, set the body once, and discard the handle on configuration fa
 Consuming `destroy()` detaches and cleans up curl before freeing headers and deleting
 its buffer/userdata storage. FetchState has no request-storage cleanup ordering obligation.
 
-An easy registration contains `Any` holding `Weak<FetchState>`, shared by
-header/body callback data and `CURLOPT_PRIVATE`. Each callback locks a tracked
-borrow for its operation. State destruction prevents new weak locks before any
+An easy registration contains `Any` holding `WeakOwned<FetchState>`, shared by
+header/body callback data and `CURLOPT_PRIVATE`. Each callback acquires a tracked
+borrow for its operation. State destruction expires weak references before any
 of its members are destroyed. Native callback userdata belongs to the easy
-resource and survives native cleanup, without a self-borrow cycle. Completion uses `CURLINFO_PRIVATE` with its historical `char**` output
-convention to retrieve the weak reference and lock the state. Multi and libuv registration payloads retain Weak<FetchClient>
-and, for polls, the socket value. Callbacks lock a tracked borrow before access.
+resource and survives native cleanup, without a self-borrow cycle. Completion
+uses `CURLINFO_PRIVATE` with its historical `char**` output convention to retrieve
+the weak reference and borrow the state. Multi and libuv registration payloads
+retain `WeakOwned<FetchClient>` and, for polls, the socket value. Callbacks acquire a
+tracked borrow before access.
 
 `FetchState` has a default destructor; erasing its owning map entry is sufficient.
 `FetchClient::shutdown()` is idempotent, nonthrowing, and returns void.
 Owned native resources use consuming, void, nonthrowing cleanup;
 failed native detachment/cleanup
 terminates rather than permitting dangling callbacks. Do not resume application
-JS after a pending native error. `Owned::reset()` prevents new weak locks and
+JS after a pending native error. `Owned::reset()` expires weak references and
 validates active borrowers before invoking consuming `destroy()` or ordinary
 deletion. Service destructors perform their own idempotent cleanup; there is no
 generic shutdown hook. Weak registration payloads do not obstruct validation;

@@ -7,7 +7,6 @@
 #include <exception>
 #include <iostream>
 #include <memory>
-#include <optional>
 #include <source_location>
 #include <span>
 #include <string>
@@ -84,10 +83,11 @@ private:
 
 template <typename T> class Owned;
 template <typename T> class Borrowed;
-template <typename T> class Weak;
+template <typename T> class WeakOwned;
 
-// Embed as T::borrowTracker. Registration, weak locking, and destruction must be
-// serialized. Distinct Weak handles may be copied or dropped on other threads.
+// Embed as T::borrowTracker. Registration, borrowing through WeakOwned, and
+// destruction must be serialized. Distinct WeakOwned handles may be copied or
+// dropped on other threads.
 template <typename T> class BorrowTracker {
 public:
     BorrowTracker() noexcept = default;
@@ -105,7 +105,7 @@ public:
 private:
     friend class Owned<T>;
     friend class Borrowed<T>;
-    friend class Weak<T>;
+    friend class WeakOwned<T>;
     friend T; // Self-managed resources can close before running their own cleanup.
 
     // Run before native cleanup, even when deletion is deferred to a callback.
@@ -217,9 +217,9 @@ public:
         return Borrowed<T>(*get(sourceLocation), sourceLocation);
     }
 
-    [[nodiscard]] Weak<T>
+    [[nodiscard]] WeakOwned<T>
     weak(std::source_location sourceLocation = std::source_location::current()) const {
-        return Weak<T>(*get(sourceLocation));
+        return WeakOwned<T>(*get(sourceLocation));
     }
 
 private:
@@ -280,9 +280,9 @@ public:
         return Borrowed<T>(*get(sourceLocation), sourceLocation);
     }
 
-    [[nodiscard]] Weak<T>
+    [[nodiscard]] WeakOwned<T>
     weak(std::source_location sourceLocation = std::source_location::current()) const {
-        return Weak<T>(*get(sourceLocation));
+        return WeakOwned<T>(*get(sourceLocation));
     }
 
 private:
@@ -291,23 +291,23 @@ private:
     T* resource = nullptr;
 };
 
-template <typename T> class Weak {
+template <typename T> class WeakOwned {
 public:
-    Weak() noexcept = default;
+    WeakOwned() noexcept = default;
 
-    explicit Weak(T& resource) : weakResource(resource.borrowTracker.weakPointer(resource)) {}
+    explicit WeakOwned(T& resource) : weakResource(resource.borrowTracker.weakPointer(resource)) {}
 
     void reset() noexcept {
         weakResource.reset();
     }
 
-    [[nodiscard]] std::optional<Borrowed<T>>
-    lock(std::source_location sourceLocation = std::source_location::current()) const noexcept {
-        const std::shared_ptr<T* const> resource = weakResource.lock();
-        if (resource == nullptr) {
-            return std::nullopt;
+    // Returns an empty borrow if the resource has expired. Does not acquire ownership.
+    [[nodiscard]] Borrowed<T> tryBorrow(std::source_location sourceLocation) const noexcept {
+        const std::shared_ptr<T* const> resourceSlot = weakResource.lock();
+        if (resourceSlot == nullptr) {
+            return {};
         }
-        return std::optional<Borrowed<T>>(std::in_place, **resource, sourceLocation);
+        return Borrowed<T>(**resourceSlot, sourceLocation);
     }
 
 private:

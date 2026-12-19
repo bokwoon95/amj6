@@ -31,6 +31,7 @@
 #include <mutex>
 #include <new>
 #include <optional>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -374,12 +375,13 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         if (userdata == nullptr) {
             std::terminate();
         }
-        std::optional<safe::Borrowed<FetchState>> stateResult =
-            static_cast<safe::Any*>(userdata)->cast<safe::Weak<FetchState>>().lock();
-        if (!stateResult.has_value()) {
+        const safe::Borrowed<FetchState> fetchState =
+            static_cast<safe::Any*>(userdata)->cast<safe::WeakOwned<FetchState>>().tryBorrow(
+                std::source_location::current()
+            );
+        if (!fetchState) {
             return CURL_WRITEFUNC_ERROR;
         }
-        const safe::Borrowed<FetchState> fetchState = std::move(stateResult.value());
         if (!fetchState->curlEasyHandle) {
             std::terminate();
         }
@@ -514,12 +516,13 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
         if (userdata == nullptr) {
             std::terminate();
         }
-        std::optional<safe::Borrowed<FetchState>> stateResult =
-            static_cast<const safe::Any*>(userdata)->cast<safe::Weak<FetchState>>().lock();
-        if (!stateResult.has_value()) {
+        const safe::Borrowed<FetchState> fetchState =
+            static_cast<const safe::Any*>(userdata)->cast<safe::WeakOwned<FetchState>>().tryBorrow(
+                std::source_location::current()
+            );
+        if (!fetchState) {
             return CURL_WRITEFUNC_ERROR;
         }
-        const safe::Borrowed<FetchState> fetchState = std::move(stateResult.value());
         if (integers::multiplyOverflows(size, nmemb)) {
             return CURL_WRITEFUNC_ERROR;
         }
@@ -683,12 +686,13 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
         if (opaque == nullptr) {
             return JS_EXCEPTION;
         }
-        std::optional<safe::Borrowed<FetchClient>> clientResult =
-            static_cast<const safe::Any*>(opaque)->cast<safe::Weak<FetchClient>>().lock();
-        if (!clientResult.has_value()) {
+        fetchClient =
+            static_cast<const safe::Any*>(opaque)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
+                std::source_location::current()
+            );
+        if (!fetchClient) {
             return JS_ThrowInternalError(jsContext, "FetchClient owner has expired");
         }
-        fetchClient = std::move(clientResult.value());
         if (this_thread::get_id() != fetchClient->ownerThreadID) {
             std::terminate();
         }
@@ -969,13 +973,14 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
         }
         // CURLINFO_PRIVATE's char** output carries our original Any address,
         // not character storage. Recover the pointer under that C API contract.
-        std::optional<safe::Borrowed<FetchState>> stateResult =
+        const safe::Borrowed<FetchState> fetchState =
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-            reinterpret_cast<safe::Any*>(privateData)->cast<safe::Weak<FetchState>>().lock();
-        if (!stateResult.has_value()) {
+            reinterpret_cast<safe::Any*>(privateData)
+                ->cast<safe::WeakOwned<FetchState>>()
+                .tryBorrow(std::source_location::current());
+        if (!fetchState) {
             std::terminate();
         }
-        const safe::Borrowed<FetchState> fetchState = std::move(stateResult.value());
         if (!fetchStateMap.contains(fetchState->fetchStateID) ||
             fetchStateMap.at(fetchState->fetchStateID).get() != fetchState.get()) {
             std::terminate();
@@ -1002,15 +1007,13 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
     }
     safe::Borrowed<FetchClient> fetchClient;
     try {
-        std::optional<safe::Borrowed<FetchClient>> clientResult =
-            static_cast<safe::Any*>(uvAsyncHandle->data)
-                ->cast<safe::UvAsyncHandle*>()
-                ->userData.cast<safe::Weak<FetchClient>>()
-                .lock();
-        if (!clientResult.has_value()) {
+        fetchClient = static_cast<safe::Any*>(uvAsyncHandle->data)
+                          ->cast<safe::UvAsyncHandle*>()
+                          ->userData.cast<safe::WeakOwned<FetchClient>>()
+                          .tryBorrow(std::source_location::current());
+        if (!fetchClient) {
             return;
         }
-        fetchClient = std::move(clientResult.value());
         // libuv requires converting concrete handles to its common handle type.
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         uv_unref(reinterpret_cast<uv_handle_t*>(uvAsyncHandle));
@@ -1223,7 +1226,7 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
 int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t socket, int what,
     void* clientp, void* /* socketp */) noexcept {
     struct PollData {
-        safe::Weak<FetchClient> fetchClient = {};
+        safe::WeakOwned<FetchClient> fetchClient = {};
 
         curl_socket_t socket = CURL_SOCKET_BAD;
     };
@@ -1232,12 +1235,13 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
     }
     safe::Borrowed<FetchClient> fetchClient;
     try {
-        std::optional<safe::Borrowed<FetchClient>> clientResult =
-            static_cast<const safe::Any*>(clientp)->cast<safe::Weak<FetchClient>>().lock();
-        if (!clientResult.has_value()) {
+        fetchClient =
+            static_cast<const safe::Any*>(clientp)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
+                std::source_location::current()
+            );
+        if (!fetchClient) {
             return 0; // Consuming client cleanup owns closing the remaining watchers.
         }
-        fetchClient = std::move(clientResult.value());
         // Stop watching this socket and close its poll handle.
         if (what == CURL_POLL_REMOVE) {
             fetchClient->uvPollHandleMap.erase(socket);
@@ -1287,12 +1291,10 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
                                            ->userData.cast<PollData>();
             safe::Borrowed<FetchClient> fetchClient;
             try {
-                std::optional<safe::Borrowed<FetchClient>> clientResult =
-                    pollData.fetchClient.lock();
-                if (!clientResult.has_value()) {
+                fetchClient = pollData.fetchClient.tryBorrow(std::source_location::current());
+                if (!fetchClient) {
                     return;
                 }
-                fetchClient = std::move(clientResult.value());
                 const curl_socket_t socket = pollData.socket;
                 unsigned int eventBitmask = 0;
                 if (status < 0) {
@@ -1359,12 +1361,13 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
     }
     safe::Borrowed<FetchClient> fetchClient;
     try {
-        std::optional<safe::Borrowed<FetchClient>> clientResult =
-            static_cast<const safe::Any*>(clientp)->cast<safe::Weak<FetchClient>>().lock();
-        if (!clientResult.has_value()) {
+        fetchClient =
+            static_cast<const safe::Any*>(clientp)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
+                std::source_location::current()
+            );
+        if (!fetchClient) {
             return 0;
         }
-        fetchClient = std::move(clientResult.value());
         if (!fetchClient->uvTimerHandle) {
             std::terminate();
         }
@@ -1392,15 +1395,13 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
             }
             safe::Borrowed<FetchClient> fetchClient;
             try {
-                std::optional<safe::Borrowed<FetchClient>> clientResult =
-                    static_cast<safe::Any*>(uvTimerHandle->data)
-                        ->cast<safe::UvTimerHandle*>()
-                        ->userData.cast<safe::Weak<FetchClient>>()
-                        .lock();
-                if (!clientResult.has_value()) {
+                fetchClient = static_cast<safe::Any*>(uvTimerHandle->data)
+                                  ->cast<safe::UvTimerHandle*>()
+                                  ->userData.cast<safe::WeakOwned<FetchClient>>()
+                                  .tryBorrow(std::source_location::current());
+                if (!fetchClient) {
                     return;
                 }
-                fetchClient = std::move(clientResult.value());
                 const bool ok = fetchClient->driveCurlTransfers(CURL_SOCKET_TIMEOUT, 0);
                 if (!ok) {
                     return;
@@ -1452,13 +1453,12 @@ FetchResponse::fromThisValue(safe::Borrowed<safe::QuickJSContext> quickJSContext
         return std::nullopt;
     }
     FetchResponse& fetchResponse = static_cast<safe::Any*>(opaque)->cast<FetchResponse>();
-    std::optional<safe::Borrowed<FetchClient>> clientResult = fetchResponse.fetchClient.lock();
-    if (!clientResult.has_value()) {
+    // Keep a tracked borrow in the caller for the entire response operation.
+    fetchClient = fetchResponse.fetchClient.tryBorrow(std::source_location::current());
+    if (!fetchClient) {
         JS_ThrowInternalError(quickJSContext->nativeHandle, "FetchClient owner has expired");
         return std::nullopt;
     }
-    // Keep a tracked borrow in the caller for the entire response operation.
-    fetchClient = std::move(clientResult.value());
     if (this_thread::get_id() != fetchClient->ownerThreadID) {
         std::terminate();
     }
@@ -1797,12 +1797,11 @@ JSModuleDef* createFetchImplModule(safe::Borrowed<safe::QuickJSContext> quickJSC
                         if (fetchResponse.fetchStateID == 0) {
                             return;
                         }
-                        std::optional<safe::Borrowed<FetchClient>> clientResult =
-                            fetchResponse.fetchClient.lock();
-                        if (!clientResult.has_value()) {
+                        fetchClient =
+                            fetchResponse.fetchClient.tryBorrow(std::source_location::current());
+                        if (!fetchClient) {
                             return; // The native owner is already being destroyed.
                         }
-                        fetchClient = std::move(clientResult.value());
                         // Context destruction can run this finalizer after client
                         // shutdown(). The cleared map proves no work remains; do not
                         // touch the loop, async handle, or mailbox in that case.

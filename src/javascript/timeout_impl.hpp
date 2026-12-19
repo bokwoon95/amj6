@@ -33,7 +33,7 @@ namespace safe = amj::safe;
 // shutdown() releases pending timers' JS values and starts native handle closure;
 // an executing callback keeps its local JS references until it returns.
 // shutdown() releases service-level context/loop borrows but does not run the
-// loop or wait for close callbacks. Timer payloads retain Weak<Timeout>, not
+// loop or wait for close callbacks. Timer payloads retain WeakOwned<Timeout>, not
 // self-borrows; executing callbacks lock tracked borrows until they return.
 // Their native allocations have weak loop references until deferred deletion.
 // The host must call shutdown() while the context/runtime are alive, stop JS
@@ -108,7 +108,7 @@ JSValue timeoutClear(safe::Borrowed<safe::QuickJSContext> quickJSContext, JSValu
     int argc, JSValueConst* argv, safe::Borrowed<Timeout> timeout);
 
 // Registers amj:timeout_impl, exporting timeoutSet and timeoutClear. Call once
-// per context before loading timeout.js. Stores Weak<Timeout>; never deletes it.
+// per context before loading timeout.js. Stores WeakOwned<Timeout>; never deletes it.
 // The host shuts it down before freeing the context. Calls through expired
 // carriers report a JS error. Returns a context-owned module, or
 // nullptr with a pending exception.

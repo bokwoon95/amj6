@@ -95,7 +95,7 @@ void UvLoop::shutdown() noexcept {
     while (uv_loop_alive(&nativeHandle) != 0) {
         uv_run(&nativeHandle, UV_RUN_DEFAULT);
     }
-    // During consuming destruction weak locks fail. Detached completions can
+    // During consuming destruction weak references have expired. Detached completions can
     // then only free their own storage, not update this object's counters. Native
     // loop quiescence confirms that all accounted work has actually completed.
     pendingWork = 0;

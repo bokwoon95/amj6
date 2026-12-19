@@ -12,13 +12,13 @@
 
 namespace amj::safe {
 
-// Runtime/context opaque slots are reserved for Any containing Weak<Resource>,
+// Runtime/context opaque slots are reserved for Any containing WeakOwned<Resource>,
 // not application data or self-borrows. Create native resources through these
-// factories; QuickJSContext::borrow() locks the stored weak reference at the native
-// callback boundary. Only use it with live factory-created contexts and intact
-// opaque slots; it cannot validate an arbitrary dangling C handle.
-// Owner reset makes weak locks fail before finalizers run and clears the context opaque
-// slot before releasing its native reference (QuickJS may retain internal refs).
+// factories; QuickJSContext::borrow() borrows through the stored weak reference at
+// the native callback boundary. Only use it with live factory-created contexts and
+// intact opaque slots; it cannot validate an arbitrary dangling C handle.
+// Owner reset expires weak references before finalizers run and clears the context
+// opaque slot before releasing its native reference (QuickJS may retain internal refs).
 // Application storage belongs in userData, which must not retain self-borrows or
 // dependencies requiring this resource to close before they can be released.
 struct QuickJSRuntime {
@@ -58,8 +58,8 @@ struct QuickJSContext {
 
     static void destroy(std::unique_ptr<QuickJSContext> quickJSContext) noexcept;
 
-    // Locks the native context's stored Weak, terminating on invalid/expired
-    // metadata. Prefer passing existing context borrows internally.
+    // Borrows through the native context's stored WeakOwned, terminating on
+    // invalid/expired metadata. Prefer passing existing context borrows internally.
     [[nodiscard]] static Borrowed<QuickJSContext> borrow(JSContext* jsContext) noexcept;
 
     BorrowTracker<QuickJSContext> borrowTracker = {};

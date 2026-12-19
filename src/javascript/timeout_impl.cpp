@@ -19,7 +19,6 @@
 #include <memory>
 #include <mutex>
 #include <new>
-#include <optional>
 #include <source_location>
 #include <string>
 #include <system_error>
@@ -43,7 +42,7 @@ std::mutex timeoutClassIDMutex = {};
 std::map<JSRuntime*, JSClassID> timeoutClassIDMap = {};
 
 struct TimerData {
-    safe::Weak<Timeout> timeout = {};
+    safe::WeakOwned<Timeout> timeout = {};
 
     int32_t timerID = 0;
 };
@@ -190,12 +189,11 @@ JSValue timeoutSet(safe::Borrowed<safe::QuickJSContext> quickJSContext,
                                                  ->userData.cast<TimerData>();
                 // Stored registrations are weak; only an executing callback
                 // registers a borrow. Closing the timer may clear TimerData.
-                std::optional<safe::Borrowed<Timeout>> timeoutResult =
-                    timerData.timeout.lock(std::source_location::current());
-                if (!timeoutResult.has_value()) {
+                const safe::Borrowed<Timeout> timeout =
+                    timerData.timeout.tryBorrow(std::source_location::current());
+                if (!timeout) {
                     return;
                 }
-                const safe::Borrowed<Timeout> timeout = std::move(timeoutResult.value());
                 const std::map<int32_t, Timeout::Timer>::node_type mapNode =
                     timeout->timerMap.extract(timerData.timerID);
                 if (mapNode.empty()) {
@@ -408,14 +406,13 @@ JSModuleDef* createTimeoutImplModule(safe::Borrowed<safe::QuickJSContext> quickJ
                     if (timeoutData == nullptr) {
                         return JS_EXCEPTION;
                     }
-                    std::optional<safe::Borrowed<Timeout>> timeoutResult =
+                    const safe::Borrowed<Timeout> timeout =
                         static_cast<const safe::Any*>(timeoutData)
-                            ->cast<safe::Weak<Timeout>>()
-                            .lock(std::source_location::current());
-                    if (!timeoutResult.has_value()) {
+                            ->cast<safe::WeakOwned<Timeout>>()
+                            .tryBorrow(std::source_location::current());
+                    if (!timeout) {
                         return JS_ThrowInternalError(jsContext, "Timeout owner has expired");
                     }
-                    const safe::Borrowed<Timeout> timeout = std::move(timeoutResult.value());
                     if (magic < 0 || static_cast<std::size_t>(magic) >= functionEntries.size()) {
                         return JS_ThrowInternalError(jsContext, "Invalid timeout function index");
                     }

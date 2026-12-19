@@ -83,7 +83,7 @@ struct UvTimerHandle {
 
     BorrowTracker<UvTimerHandle> borrowTracker = {};
 
-    Weak<UvLoop> uvLoop = {};
+    WeakOwned<UvLoop> uvLoop = {};
 
     uv_timer_t nativeHandle = {};
 
@@ -113,7 +113,7 @@ struct UvPollHandle {
 
     BorrowTracker<UvPollHandle> borrowTracker = {};
 
-    Weak<UvLoop> uvLoop = {};
+    WeakOwned<UvLoop> uvLoop = {};
 
     uv_poll_t nativeHandle = {};
 
@@ -143,7 +143,7 @@ struct UvAsyncHandle {
 
     BorrowTracker<UvAsyncHandle> borrowTracker = {};
 
-    Weak<UvLoop> uvLoop = {};
+    WeakOwned<UvLoop> uvLoop = {};
 
     uv_async_t nativeHandle = {};
 
