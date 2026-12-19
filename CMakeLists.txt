@@ -90,15 +90,10 @@ set(amj_test_libraries)
 set(amj_test_sources)
 set(amj_test_filters)
 
-## == src/integers == ##
-
-# Include-only sources give standalone headers their own compilation context.
-add_library(amj_integers STATIC src/integers/integers.cpp)
-list(APPEND amj_libraries amj_integers)
-
 ## == src/safe == ##
 
-add_library(amj_safe STATIC src/safe/safe.cpp)
+# Include-only sources give standalone headers their own compilation context.
+add_library(amj_safe STATIC src/safe/integers.cpp src/safe/safe.cpp)
 list(APPEND amj_libraries amj_safe)
 target_link_libraries(amj_safe PRIVATE cpptrace::cpptrace)
 
@@ -196,7 +191,7 @@ add_library(amj_javascript STATIC
     src/javascript/runtime.cpp
 )
 list(APPEND amj_libraries amj_javascript)
-target_link_libraries(amj_javascript PUBLIC amj_errors amj_safe_quickjs amj_safe_uv amj_safe_curl PRIVATE amj_integers Threads::Threads ada::ada httplib::httplib OpenSSL::SSL OpenSSL::Crypto CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
+target_link_libraries(amj_javascript PUBLIC amj_errors amj_safe_quickjs amj_safe_uv amj_safe_curl PRIVATE Threads::Threads ada::ada httplib::httplib OpenSSL::SSL OpenSSL::Crypto CURL::libcurl $<IF:$<TARGET_EXISTS:libuv::uv_a>,libuv::uv_a,libuv::uv>)
 if(BUILD_TESTING)
     list(APPEND amj_test_libraries amj_javascript)
     list(APPEND amj_test_sources src/javascript/text_test.cpp)

@@ -1,9 +1,9 @@
 #include "fetch_impl.hpp"
 
 #include "errors/errors.hpp"
-#include "integers/integers.hpp"
 #include "javascript.hpp"
 #include "safe/curl.hpp"
+#include "safe/integers.hpp"
 #include "safe/quickjs.hpp"
 #include "safe/safe.hpp"
 #include "safe/uv.hpp"
@@ -43,7 +43,6 @@
 
 namespace amj::javascript {
 namespace errors = amj::errors;
-namespace integers = amj::integers;
 namespace safe = amj::safe;
 namespace this_thread = std::this_thread;
 
@@ -332,7 +331,7 @@ std::optional<FetchRequest> FetchRequest::create(
                     return std::nullopt;
                 }
             }
-            if (integers::addOverflows(offset, length) || offset + length > size) {
+            if (safe::addOutOfRange(offset, length) || offset + length > size) {
                 JS_ThrowInternalError(quickJSContext->nativeHandle,
                     "body: QuickJS bounds violations");
                 return std::nullopt;
@@ -385,7 +384,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         if (!fetchState->curlEasyHandle) {
             std::terminate();
         }
-        if (integers::multiplyOverflows(size, nitems)) {
+        if (safe::multiplyOutOfRange(size, nitems)) {
             return CURL_WRITEFUNC_ERROR;
         }
         const std::size_t realsize = size * nitems;
@@ -393,7 +392,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
 
         // If responseHeadersComplete, we are handling response trailers.
         if (fetchState->responseHeadersComplete) {
-            if (integers::addOverflows(fetchState->responseTrailersSize, realsize)) {
+            if (safe::addOutOfRange(fetchState->responseTrailersSize, realsize)) {
                 return CURL_WRITEFUNC_ERROR;
             }
             if (fetchState->responseTrailersSize + realsize > (4U << 10U /* 4 KiB */)) {
@@ -409,7 +408,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
         if (line.starts_with("HTTP/") && fetchState->responseRedirecting) {
             fetchState->responseHeadersSize = 0;
         }
-        if (integers::addOverflows(fetchState->responseHeadersSize, realsize)) {
+        if (safe::addOutOfRange(fetchState->responseHeadersSize, realsize)) {
             return CURL_WRITEFUNC_ERROR;
         }
         if (fetchState->responseHeadersSize + realsize > (10U << 20U /* 10 MiB */)) {
@@ -523,7 +522,7 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
         if (!fetchState) {
             return CURL_WRITEFUNC_ERROR;
         }
-        if (integers::multiplyOverflows(size, nmemb)) {
+        if (safe::multiplyOutOfRange(size, nmemb)) {
             return CURL_WRITEFUNC_ERROR;
         }
         const std::size_t realsize = size * nmemb;
@@ -540,7 +539,7 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
 
         // If the responseBufferSize exceeds the bodyBufferLimit, pause curl
         // transfers.
-        if (integers::addOverflows(fetchState->responseBufferSize, realsize)) {
+        if (safe::addOutOfRange(fetchState->responseBufferSize, realsize)) {
             return CURL_WRITEFUNC_ERROR;
         }
         if (fetchState->responseBufferSize + realsize > bodyBufferLimit) {
