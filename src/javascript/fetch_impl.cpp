@@ -569,22 +569,22 @@ FetchClient::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
         new FetchClient(std::move(quickJSContext), std::move(uvLoop), std::move(pendingError))
     ));
     fetchClient->jsExecutePendingJobs = std::move(jsExecutePendingJobs);
-    std::expected<safe::Owned<safe::UvAsyncHandle>, std::error_code> asyncResult =
+    std::expected<safe::Owned<safe::UvAsyncHandle>, std::error_code> uvAsyncHandleResult =
         safe::UvAsyncHandle::create(fetchClient->uvLoop.borrow(), FetchClient::uvAsyncCallback, {});
-    if (!asyncResult.has_value()) {
-        return std::unexpected(errors::Error{.errorCode = asyncResult.error()});
+    if (!uvAsyncHandleResult.has_value()) {
+        return std::unexpected(errors::Error{.errorCode = uvAsyncHandleResult.error()});
     }
-    fetchClient->uvAsyncHandle = std::move(asyncResult.value());
+    fetchClient->uvAsyncHandle = std::move(uvAsyncHandleResult.value());
     fetchClient->uvAsyncHandle->userData = safe::Any(fetchClient.weak());
     // libuv requires converting concrete handles to its common handle type.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     uv_unref(reinterpret_cast<uv_handle_t*>(&fetchClient->uvAsyncHandle->nativeHandle));
-    std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> timerResult =
+    std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> uvTimerHandleResult =
         safe::UvTimerHandle::create(fetchClient->uvLoop.borrow(), {});
-    if (!timerResult.has_value()) {
-        return std::unexpected(errors::Error{.errorCode = timerResult.error()});
+    if (!uvTimerHandleResult.has_value()) {
+        return std::unexpected(errors::Error{.errorCode = uvTimerHandleResult.error()});
     }
-    fetchClient->uvTimerHandle = std::move(timerResult.value());
+    fetchClient->uvTimerHandle = std::move(uvTimerHandleResult.value());
     fetchClient->uvTimerHandle->userData = safe::Any(fetchClient.weak());
     std::expected<safe::Owned<safe::CurlMultiHandle>, std::error_code> multiResult =
         safe::CurlMultiHandle::create({});
