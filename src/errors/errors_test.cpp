@@ -16,7 +16,7 @@ namespace {
 
 TEST(Errors, DefaultHasNoCode) {
     const Error error;
-    EXPECT_FALSE(error.hasValue());
+    EXPECT_FALSE(error);
     EXPECT_EQ(error.stacktrace, nullptr);
 }
 
@@ -31,7 +31,7 @@ TEST(Errors, MatchesCauseWithoutOuterCode) {
         .errorMessage = std::make_shared<const std::string>("operation failed"),
         .cause = std::make_shared<const Error>(causeError),
     };
-    EXPECT_FALSE(error.hasValue());
+    EXPECT_FALSE(error);
     EXPECT_TRUE(error.is(causeErrorCode));
     EXPECT_FALSE(error.is(std::make_error_code(std::errc::timed_out)));
     const Error* asError = error.as(causeErrorCode);

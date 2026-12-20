@@ -24,8 +24,8 @@ enum class ErrorCode : std::uint8_t {
 // Default construction and copying do not allocate. Creating optional payloads may allocate.
 // Treat published errors and their cause chains as immutable and acyclic.
 struct Error {
-    [[nodiscard]] bool hasValue() const noexcept {
-        return errorCode.value() != 0 || exceptionPtr != nullptr;
+    explicit operator bool() const noexcept {
+        return errorCode || exceptionPtr;
     }
 
     // Searches this error and its cause chain for an exact code match.

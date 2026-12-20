@@ -335,17 +335,17 @@ JSValue cryptoDigest(safe::Borrowed<safe::QuickJSContext> quickJSContext,
                 "cryptoDigest requires an algorithm, Uint8Array, and completion callback");
         }
         const std::optional<std::string> algorithm = jsToString(quickJSContext.borrow(), argv[0]);
-        if (!algorithm.has_value()) {
+        if (!algorithm) {
             return JS_EXCEPTION;
         }
         const EVP_MD* digestType = nullptr;
-        if (algorithm.value() == "SHA-1") {
+        if (*algorithm == "SHA-1") {
             digestType = EVP_sha1();
-        } else if (algorithm.value() == "SHA-256") {
+        } else if (*algorithm == "SHA-256") {
             digestType = EVP_sha256();
-        } else if (algorithm.value() == "SHA-384") {
+        } else if (*algorithm == "SHA-384") {
             digestType = EVP_sha384();
-        } else if (algorithm.value() == "SHA-512") {
+        } else if (*algorithm == "SHA-512") {
             digestType = EVP_sha512();
         } else {
             return JS_ThrowTypeError(quickJSContext->nativeHandle, "Unsupported digest algorithm");

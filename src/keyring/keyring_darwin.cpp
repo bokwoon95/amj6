@@ -127,10 +127,10 @@ createQuery(const std::string& service, const std::string& user) {
 errors::Error save(const std::string& service, const std::string& user, const std::string& value) {
     const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
-    if (!queryResult.has_value()) {
+    if (!queryResult) {
         return queryResult.error();
     }
-    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
+    const ScopedCFRef<CFMutableDictionaryRef>& query = *queryResult;
     if (value.size() > static_cast<std::size_t>(std::numeric_limits<CFIndex>::max())) {
         return errors::message("Secret too long");
     }
@@ -163,10 +163,10 @@ std::expected<std::string, errors::Error> load(const std::string& service,
     const std::string& user) {
     const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
-    if (!queryResult.has_value()) {
+    if (!queryResult) {
         return std::unexpected(queryResult.error());
     }
-    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
+    const ScopedCFRef<CFMutableDictionaryRef>& query = *queryResult;
     CFDictionaryAddValue(query.ownedObject, kSecReturnData, kCFBooleanTrue);
     CFTypeRef result = nullptr;
     const OSStatus status = SecItemCopyMatching(query.ownedObject, &result);
@@ -193,10 +193,10 @@ std::expected<std::string, errors::Error> load(const std::string& service,
 errors::Error remove(const std::string& service, const std::string& user) {
     const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery(service, user);
-    if (!queryResult.has_value()) {
+    if (!queryResult) {
         return queryResult.error();
     }
-    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
+    const ScopedCFRef<CFMutableDictionaryRef>& query = *queryResult;
     const OSStatus status = SecItemDelete(query.ownedObject);
     if (status != errSecSuccess) {
         return makeError(status);
@@ -207,12 +207,12 @@ errors::Error remove(const std::string& service, const std::string& user) {
 std::expected<bool, errors::Error> isAvailable() {
     const std::expected<ScopedCFRef<CFMutableDictionaryRef>, errors::Error> queryResult =
         createQuery("keyring.availability_check_service", "availability_check_account");
-    if (!queryResult.has_value()) {
+    if (!queryResult) {
         errors::Error error = queryResult.error();
         error.errorCode = ErrorCode::Unavailable;
         return std::unexpected(error);
     }
-    const ScopedCFRef<CFMutableDictionaryRef>& query = queryResult.value();
+    const ScopedCFRef<CFMutableDictionaryRef>& query = *queryResult;
     CFDictionaryAddValue(query.ownedObject, kSecReturnData, kCFBooleanFalse);
     const OSStatus status = SecItemCopyMatching(query.ownedObject, nullptr);
     if (status == errSecSuccess || status == errSecItemNotFound) {

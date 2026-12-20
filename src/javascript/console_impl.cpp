@@ -31,29 +31,29 @@ JSValue consoleWrite(JSContext* nativeContext, JSValueConst /* thisValue */, int
                 "consoleWrite level and text must be strings");
         }
         const std::optional<std::string> level = jsToString(quickJSContext.borrow(), argv[0]);
-        if (!level.has_value()) {
+        if (!level) {
             return JS_EXCEPTION;
         }
         ConsoleData consoleData;
-        if (level.value() == "log") {
+        if (*level == "log") {
             consoleData.level = ConsoleLevel::Log;
-        } else if (level.value() == "debug") {
+        } else if (*level == "debug") {
             consoleData.level = ConsoleLevel::Debug;
-        } else if (level.value() == "info") {
+        } else if (*level == "info") {
             consoleData.level = ConsoleLevel::Info;
-        } else if (level.value() == "warn") {
+        } else if (*level == "warn") {
             consoleData.level = ConsoleLevel::Warn;
-        } else if (level.value() == "error") {
+        } else if (*level == "error") {
             consoleData.level = ConsoleLevel::Error;
         } else {
             return JS_ThrowTypeError(quickJSContext->nativeHandle,
                 "consoleWrite level must be log, debug, info, warn, or error");
         }
         const std::optional<std::string> text = jsToString(quickJSContext.borrow(), argv[1]);
-        if (!text.has_value()) {
+        if (!text) {
             return JS_EXCEPTION;
         }
-        consoleData.text = text.value();
+        consoleData.text = *text;
         const void* consoleDataPointer = JS_GetOpaque2(quickJSContext->nativeHandle,
             functionData[0], JS_GetClassID(functionData[0]));
         if (consoleDataPointer == nullptr) {

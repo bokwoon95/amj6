@@ -162,7 +162,7 @@ JSValue timeoutSet(safe::Borrowed<safe::QuickJSContext> quickJSContext,
         });
         std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> timerResult =
             safe::UvTimerHandle::create(timeout->uvLoop.borrow(), std::move(userData));
-        if (!timerResult.has_value()) {
+        if (!timerResult) {
             return JS_ThrowInternalError(quickJSContext->nativeHandle,
                 "timeoutSet: timer creation: %s", timerResult.error().message().c_str());
         }
@@ -175,7 +175,7 @@ JSValue timeoutSet(safe::Borrowed<safe::QuickJSContext> quickJSContext,
         timeout->timerMap.try_emplace(timerID);
         Timeout::Timer& timer = timeout->timerMap.at(timerID);
         timer.callback = std::move(callback);
-        timer.uvTimerHandle = std::move(timerResult.value());
+        timer.uvTimerHandle = std::move(*timerResult);
         // Libuv caches loop time. Refresh it so delays start at registration,
         // even if the host has been executing JS for a long time this turn.
         uv_update_time(&timeout->uvLoop->nativeHandle);

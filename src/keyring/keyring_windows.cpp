@@ -124,10 +124,10 @@ std::expected<std::wstring, errors::Error> utf8ToWide(const std::string& value) 
 std::expected<std::wstring, errors::Error> makeTargetName(const std::string& service,
     const std::string& user) {
     std::expected<std::wstring, errors::Error> targetResult = utf8ToWide(service + "/" + user);
-    if (!targetResult.has_value()) {
+    if (!targetResult) {
         return std::unexpected(targetResult.error());
     }
-    if (targetResult.value().size() > CRED_MAX_GENERIC_TARGET_NAME_LENGTH) {
+    if (targetResult->size() > CRED_MAX_GENERIC_TARGET_NAME_LENGTH) {
         errors::Error error = makeError(ERROR_INVALID_PARAMETER);
         error.errorMessage = std::make_shared<const std::string>("Credential target name too long");
         return std::unexpected(error);
@@ -139,11 +139,11 @@ std::expected<std::wstring, errors::Error> makeTargetName(const std::string& ser
 
 errors::Error save(const std::string& service, const std::string& user, const std::string& value) {
     std::expected<std::wstring, errors::Error> targetResult = makeTargetName(service, user);
-    if (!targetResult.has_value()) {
+    if (!targetResult) {
         return targetResult.error();
     }
     std::expected<std::wstring, errors::Error> usernameResult = utf8ToWide(user);
-    if (!usernameResult.has_value()) {
+    if (!usernameResult) {
         return usernameResult.error();
     }
     // DPAPI only adds overhead, so oversized plaintext cannot possibly fit.
@@ -158,8 +158,8 @@ errors::Error save(const std::string& service, const std::string& user, const st
 
     CREDENTIALW credential = {};
     credential.Type = CRED_TYPE_GENERIC;
-    credential.TargetName = targetResult.value().data();
-    credential.UserName = usernameResult.value().data();
+    credential.TargetName = targetResult->data();
+    credential.UserName = usernameResult->data();
     credential.Persist = CRED_PERSIST_ENTERPRISE;
 
     std::vector<BYTE> secret(value.begin(), value.end());
@@ -220,11 +220,11 @@ errors::Error save(const std::string& service, const std::string& user, const st
 std::expected<std::string, errors::Error> load(const std::string& service,
     const std::string& user) {
     const std::expected<std::wstring, errors::Error> targetResult = makeTargetName(service, user);
-    if (!targetResult.has_value()) {
+    if (!targetResult) {
         return std::unexpected(targetResult.error());
     }
     CREDENTIALW* rawCredential = nullptr;
-    if (CredReadW(targetResult.value().c_str(), CRED_TYPE_GENERIC, 0, &rawCredential) == FALSE) {
+    if (CredReadW(targetResult->c_str(), CRED_TYPE_GENERIC, 0, &rawCredential) == FALSE) {
         return std::unexpected(makeError(GetLastError()));
     }
     const std::unique_ptr<CREDENTIALW, decltype(&CredFree)> ownedCredential(rawCredential,
@@ -300,10 +300,10 @@ std::expected<std::string, errors::Error> load(const std::string& service,
 
 errors::Error remove(const std::string& service, const std::string& user) {
     const std::expected<std::wstring, errors::Error> targetResult = makeTargetName(service, user);
-    if (!targetResult.has_value()) {
+    if (!targetResult) {
         return targetResult.error();
     }
-    if (CredDeleteW(targetResult.value().c_str(), CRED_TYPE_GENERIC, 0) == FALSE) {
+    if (CredDeleteW(targetResult->c_str(), CRED_TYPE_GENERIC, 0) == FALSE) {
         return makeError(GetLastError());
     }
     return {};

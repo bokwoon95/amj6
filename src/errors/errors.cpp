@@ -58,7 +58,7 @@ std::string Error::toString() const {
         }
         if (current->errorMessage != nullptr && !current->errorMessage->empty()) {
             text += *current->errorMessage;
-        } else if (current->exceptionPtr != nullptr) {
+        } else if (current->exceptionPtr) {
             try {
                 std::rethrow_exception(current->exceptionPtr);
             } catch (const std::exception& exception) {

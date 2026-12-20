@@ -51,14 +51,14 @@ protected:
                      "native calls. Service: "
                   << service << '\n';
         const std::expected<bool, errors::Error> availableResult = isAvailable();
-        if (!availableResult.has_value()) {
+        if (!availableResult) {
             if (availableResult.error().is(ErrorCode::AccessDenied) ||
                 availableResult.error().is(ErrorCode::Unavailable)) {
                 GTEST_SKIP() << "isAvailable: " << availableResult.error().toString();
             }
             FAIL() << "isAvailable: " << availableResult.error().toString();
         }
-        if (!availableResult.value()) {
+        if (!*availableResult) {
             GTEST_SKIP() << "OS credential store is unavailable.";
         }
         // Register identities before writes so cleanup also runs after assertion failures.
@@ -69,7 +69,7 @@ protected:
         for (const std::string& entryService : services) {
             for (const std::string& user : users) {
                 const errors::Error removeError = remove(entryService, user);
-                if (!removeError.hasValue() || removeError.is(ErrorCode::NotFound)) {
+                if (!removeError || removeError.is(ErrorCode::NotFound)) {
                     continue;
                 }
                 std::cerr << "Keyring cleanup failed; remove this test entry manually: service="
@@ -92,7 +92,7 @@ protected:
 
 TEST_F(KeyringIntegration, MissingEntriesReportNotFound) {
     const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-    if (loadResult.has_value()) {
+    if (loadResult) {
         FAIL() << "Loading a missing entry unexpectedly succeeded";
     }
     const errors::Error& loadError = loadResult.error();
@@ -101,11 +101,11 @@ TEST_F(KeyringIntegration, MissingEntriesReportNotFound) {
     }
     EXPECT_TRUE(loadError.is(ErrorCode::NotFound)) << loadError.toString();
     const errors::Error removeError = remove(service, users.at(0));
-    if (removeError.hasValue() &&
+    if (removeError &&
         (removeError.is(ErrorCode::AccessDenied) || removeError.is(ErrorCode::Unavailable))) {
         GTEST_SKIP() << removeError.toString();
     }
-    ASSERT_TRUE(removeError.hasValue());
+    ASSERT_TRUE(removeError);
     EXPECT_TRUE(removeError.is(ErrorCode::NotFound)) << removeError.toString();
 }
 
@@ -119,14 +119,14 @@ TEST_F(KeyringIntegration, RoundTripOverwriteUnicodeAndSizes) {
     for (const std::string& value : values) {
         SCOPED_TRACE("Secret size: " + std::to_string(value.size()));
         const errors::Error saveError = save(service, users.at(0), value);
-        if (saveError.hasValue()) {
+        if (saveError) {
             if (saveError.is(ErrorCode::AccessDenied) || saveError.is(ErrorCode::Unavailable)) {
                 GTEST_SKIP() << "save: " << saveError.toString();
             }
             FAIL() << "save: " << saveError.toString();
         }
         const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-        if (!loadResult.has_value()) {
+        if (!loadResult) {
             if (loadResult.error().is(ErrorCode::AccessDenied) ||
                 loadResult.error().is(ErrorCode::Unavailable)) {
                 GTEST_SKIP() << "load: " << loadResult.error().toString();
@@ -134,17 +134,17 @@ TEST_F(KeyringIntegration, RoundTripOverwriteUnicodeAndSizes) {
             FAIL() << "load: " << loadResult.error().toString();
         }
         // Do not print credential contents on mismatch.
-        EXPECT_TRUE(loadResult.value() == value) << "Loaded secret differs from saved bytes";
+        EXPECT_TRUE(*loadResult == value) << "Loaded secret differs from saved bytes";
     }
     const errors::Error removeError = remove(service, users.at(0));
-    if (removeError.hasValue()) {
+    if (removeError) {
         if (removeError.is(ErrorCode::AccessDenied) || removeError.is(ErrorCode::Unavailable)) {
             GTEST_SKIP() << "remove: " << removeError.toString();
         }
         FAIL() << "remove: " << removeError.toString();
     }
     const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-    if (loadResult.has_value()) {
+    if (loadResult) {
         FAIL() << "Loading a removed entry unexpectedly succeeded";
     }
     const errors::Error& loadError = loadResult.error();
@@ -160,7 +160,7 @@ TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {
         for (const std::string& user : users) {
             const errors::Error saveError =
                 save(entryService, user, "value-" + std::to_string(valueIndex));
-            if (saveError.hasValue()) {
+            if (saveError) {
                 if (saveError.is(ErrorCode::AccessDenied) || saveError.is(ErrorCode::Unavailable)) {
                     GTEST_SKIP() << "save: " << saveError.toString();
                 }
@@ -170,7 +170,7 @@ TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {
         }
     }
     const errors::Error overwriteError = save(service, users.at(0), "changed");
-    if (overwriteError.hasValue()) {
+    if (overwriteError) {
         if (overwriteError.is(ErrorCode::AccessDenied) ||
             overwriteError.is(ErrorCode::Unavailable)) {
             GTEST_SKIP() << "overwrite: " << overwriteError.toString();
@@ -181,7 +181,7 @@ TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {
     for (const std::string& entryService : services) {
         for (const std::string& user : users) {
             const std::expected<std::string, errors::Error> loadResult = load(entryService, user);
-            if (!loadResult.has_value()) {
+            if (!loadResult) {
                 if (loadResult.error().is(ErrorCode::AccessDenied) ||
                     loadResult.error().is(ErrorCode::Unavailable)) {
                     GTEST_SKIP() << "load: " << loadResult.error().toString();
@@ -192,7 +192,7 @@ TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {
             if (valueIndex == 0) {
                 expectedValue = "changed";
             }
-            EXPECT_TRUE(loadResult.value() == expectedValue);
+            EXPECT_TRUE(*loadResult == expectedValue);
             ++valueIndex;
         }
     }
@@ -203,28 +203,28 @@ TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {
 TEST_F(KeyringIntegration, EmbeddedNulBytesRoundTrip) {
     const std::string value("before\0after\0", 13);
     const errors::Error saveError = save(service, users.at(0), value);
-    if (saveError.hasValue()) {
+    if (saveError) {
         if (saveError.is(ErrorCode::AccessDenied) || saveError.is(ErrorCode::Unavailable)) {
             GTEST_SKIP() << "save: " << saveError.toString();
         }
         FAIL() << "save: " << saveError.toString();
     }
     const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-    if (!loadResult.has_value()) {
+    if (!loadResult) {
         if (loadResult.error().is(ErrorCode::AccessDenied) ||
             loadResult.error().is(ErrorCode::Unavailable)) {
             GTEST_SKIP() << "load: " << loadResult.error().toString();
         }
         FAIL() << "load: " << loadResult.error().toString();
     }
-    EXPECT_TRUE(loadResult.value() == value);
+    EXPECT_TRUE(*loadResult == value);
 }
 #endif
 
 #if defined(_WIN32)
 TEST_F(KeyringIntegration, OversizedWritePreservesExistingSecret) {
     const errors::Error saveError = save(service, users.at(0), "original");
-    if (saveError.hasValue()) {
+    if (saveError) {
         if (saveError.is(ErrorCode::AccessDenied) || saveError.is(ErrorCode::Unavailable)) {
             GTEST_SKIP() << "save: " << saveError.toString();
         }
@@ -233,17 +233,17 @@ TEST_F(KeyringIntegration, OversizedWritePreservesExistingSecret) {
     // DPAPI overhead means even plaintext at the ciphertext ceiling cannot fit.
     for (const std::size_t size : {18944U, 18945U}) {
         const errors::Error oversizedError = save(service, users.at(0), std::string(size, 'x'));
-        ASSERT_TRUE(oversizedError.hasValue());
+        ASSERT_TRUE(oversizedError);
         EXPECT_TRUE(oversizedError.is(ErrorCode::SecretTooLong)) << oversizedError.toString();
         const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-        if (!loadResult.has_value()) {
+        if (!loadResult) {
             if (loadResult.error().is(ErrorCode::AccessDenied) ||
                 loadResult.error().is(ErrorCode::Unavailable)) {
                 GTEST_SKIP() << "load: " << loadResult.error().toString();
             }
             FAIL() << "load: " << loadResult.error().toString();
         }
-        EXPECT_TRUE(loadResult.value() == "original");
+        EXPECT_TRUE(*loadResult == "original");
     }
 }
 #endif

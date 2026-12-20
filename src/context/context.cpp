@@ -20,7 +20,7 @@ std::optional<errors::Error> Context::optionalError() const {
             .errorMessage = std::make_shared<const std::string>("context canceled"),
         };
     }
-    if (deadline.has_value() && chrono::steady_clock::now() >= deadline.value()) {
+    if (deadline && chrono::steady_clock::now() >= *deadline) {
         return errors::Error{
             .errorCode = std::make_error_code(std::errc::timed_out),
             .errorMessage = std::make_shared<const std::string>("context deadline exceeded"),

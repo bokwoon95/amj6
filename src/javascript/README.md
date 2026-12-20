@@ -63,7 +63,7 @@ command receiver referenced while accepting commands so an idle backend or
 persistent session waits for new commands instead of exiting.
 
 The host owns `pendingError` through `safe::Owned<PendingError>` and passes a
-`safe::Borrowed<PendingError>` into FetchClient. It checks `pendingError->hasValue()`
+`safe::Borrowed<PendingError>` into FetchClient. It uses `if (*pendingError)`
 before and after each `uv_run(..., UV_RUN_ONCE)` call. Both a zero error code and
 an empty exception pointer mean no error. Callback error reporting assigns only
 `errorCode` or `exceptionPtr`, preserving the first error without allocating or

@@ -23,16 +23,16 @@ protected:
     void SetUp() override {
         std::expected<safe::Owned<safe::QuickJSRuntime>, std::error_code> runtimeResult =
             safe::QuickJSRuntime::create();
-        if (!runtimeResult.has_value()) {
+        if (!runtimeResult) {
             FAIL() << "Could not create QuickJS runtime: " << runtimeResult.error().message();
         }
-        quickJSRuntime = std::move(runtimeResult.value());
+        quickJSRuntime = std::move(*runtimeResult);
         std::expected<safe::Owned<safe::QuickJSContext>, std::error_code> contextResult =
             safe::QuickJSContext::create(quickJSRuntime.borrow());
-        if (!contextResult.has_value()) {
+        if (!contextResult) {
             FAIL() << "Could not create QuickJS context: " << contextResult.error().message();
         }
-        quickJSContext = std::move(contextResult.value());
+        quickJSContext = std::move(*contextResult);
 
         std::ifstream sourceFile(AMJ_TEXT_SOURCE_PATH, std::ios::binary);
         ASSERT_TRUE(sourceFile.is_open()) << "Could not open " << AMJ_TEXT_SOURCE_PATH;
@@ -101,8 +101,8 @@ protected:
         const std::optional<std::string> message =
             jsToString(exceptionContext.borrow(), exception.get());
         std::string diagnostic = "JavaScript test failed";
-        if (message.has_value()) {
-            diagnostic += ": " + message.value();
+        if (message) {
+            diagnostic += ": " + *message;
         } else {
             const safe::QuickJSValue conversionException(exceptionContext.borrow(),
                 JS_GetException(exceptionContext->nativeHandle));
@@ -116,8 +116,8 @@ protected:
             } else if (JS_IsString(stack.get())) {
                 const std::optional<std::string> stackText =
                     jsToString(exceptionContext.borrow(), stack.get());
-                if (stackText.has_value()) {
-                    diagnostic += "\n" + stackText.value();
+                if (stackText) {
+                    diagnostic += "\n" + *stackText;
                 } else {
                     const safe::QuickJSValue conversionException(exceptionContext.borrow(),
                         JS_GetException(exceptionContext->nativeHandle));

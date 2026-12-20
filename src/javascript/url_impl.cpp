@@ -39,10 +39,10 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
             return JS_ThrowTypeError(jsContext, "urlParse: arg0: input not a string");
         }
         const std::optional<std::string> input = jsToString(quickJSContext.borrow(), argv[0]);
-        if (!input.has_value()) {
+        if (!input) {
             return JS_EXCEPTION;
         }
-        if (input.value().size() > (1U << 20U /* 1 MiB */)) {
+        if (input->size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "urlParse: arg0: input string too big");
         }
 
@@ -53,40 +53,40 @@ JSValue urlParse(JSContext* jsContext, JSValueConst /* thisValue */, int argc, J
                 return JS_ThrowTypeError(jsContext, "urlParse: arg1: base is not a string");
             }
             const std::optional<std::string> base = jsToString(quickJSContext.borrow(), argv[1]);
-            if (!base.has_value()) {
+            if (!base) {
                 return JS_EXCEPTION;
             }
-            if (base.value().size() > (1U << 20U /* 1 MiB */)) {
+            if (base->size() > (1U << 20U /* 1 MiB */)) {
                 return JS_ThrowRangeError(jsContext, "urlParse: arg1: base string too big");
             }
             const ada::result<ada::url_aggregator> uri =
-                ada::parse<ada::url_aggregator>(base.value(), nullptr);
-            if (!uri.has_value()) {
+                ada::parse<ada::url_aggregator>(*base, nullptr);
+            if (!uri) {
                 return JS_NULL;
             }
-            baseURLResult = uri.value();
+            baseURLResult = *uri;
         }
 
         // Parse the URL.
         ada::result<ada::url_aggregator> urlResult;
-        if (baseURLResult.has_value()) {
-            urlResult = ada::parse<ada::url_aggregator>(input.value(), &baseURLResult.value());
+        if (baseURLResult) {
+            urlResult = ada::parse<ada::url_aggregator>(*input, &*baseURLResult);
         } else {
-            urlResult = ada::parse<ada::url_aggregator>(input.value(), nullptr);
+            urlResult = ada::parse<ada::url_aggregator>(*input, nullptr);
         }
-        if (!urlResult.has_value()) {
+        if (!urlResult) {
             return JS_NULL;
         }
-        if (urlResult.value().get_href().size() > (1U << 20U /* 1 MiB */)) {
+        if (urlResult->get_href().size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "urlParse: url href too big");
         }
-        const std::string_view search = urlResult.value().get_search();
+        const std::string_view search = urlResult->get_search();
         if (std::count(search.begin(), search.end(), '&') > 65535) {
             return JS_ThrowRangeError(jsContext, "urlParse: url queryString has too many entries");
         }
 
         // Return the URLParts.
-        const ada::url_aggregator& url = urlResult.value();
+        const ada::url_aggregator& url = *urlResult;
         return JSONValue::object(
             {
                 {"href", JSONValue::string(std::string(url.get_href()))},
@@ -127,10 +127,10 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg0: href not a string");
         }
         const std::optional<std::string> href = jsToString(quickJSContext.borrow(), argv[0]);
-        if (!href.has_value()) {
+        if (!href) {
             return JS_EXCEPTION;
         }
-        if (href.value().size() > (1U << 20U /* 1 MiB */)) {
+        if (href->size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "urlWithComponent: arg0: href string too big");
         }
 
@@ -139,10 +139,10 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg1: component not a string");
         }
         const std::optional<std::string> component = jsToString(quickJSContext.borrow(), argv[1]);
-        if (!component.has_value()) {
+        if (!component) {
             return JS_EXCEPTION;
         }
-        if (component.value().size() > (1U << 20U /* 1 MiB */)) {
+        if (component->size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext,
                 "urlWithComponent: arg1: component string too big");
         }
@@ -152,64 +152,64 @@ JSValue urlWithComponent(JSContext* jsContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg2: value not a string");
         }
         const std::optional<std::string> value = jsToString(quickJSContext.borrow(), argv[2]);
-        if (!value.has_value()) {
+        if (!value) {
             return JS_EXCEPTION;
         }
-        if (value.value().size() > (1U << 20U /* 1 MiB */)) {
+        if (value->size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "urlWithComponent: arg2: value string too big");
         }
 
         // Set the URL component.
         ada::result<ada::url_aggregator> urlResult =
-            ada::parse<ada::url_aggregator>(href.value(), nullptr);
-        if (!urlResult.has_value()) {
+            ada::parse<ada::url_aggregator>(*href, nullptr);
+        if (!urlResult) {
             return JS_NULL;
         }
-        ada::url_aggregator& url = urlResult.value();
-        if (component.value() == "href") {
-            const bool ok = url.set_href(value.value());
+        ada::url_aggregator& url = *urlResult;
+        if (*component == "href") {
+            const bool ok = url.set_href(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "protocol") {
-            const bool ok = url.set_protocol(value.value());
+        } else if (*component == "protocol") {
+            const bool ok = url.set_protocol(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "username") {
-            const bool ok = url.set_username(value.value());
+        } else if (*component == "username") {
+            const bool ok = url.set_username(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "password") {
-            const bool ok = url.set_password(value.value());
+        } else if (*component == "password") {
+            const bool ok = url.set_password(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "host") {
-            const bool ok = url.set_host(value.value());
+        } else if (*component == "host") {
+            const bool ok = url.set_host(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "hostname") {
-            const bool ok = url.set_hostname(value.value());
+        } else if (*component == "hostname") {
+            const bool ok = url.set_hostname(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "port") {
-            const bool ok = url.set_port(value.value());
+        } else if (*component == "port") {
+            const bool ok = url.set_port(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "pathname") {
-            const bool ok = url.set_pathname(value.value());
+        } else if (*component == "pathname") {
+            const bool ok = url.set_pathname(*value);
             if (!ok) {
                 return JS_NULL;
             }
-        } else if (component.value() == "search") {
-            url.set_search(value.value());
-        } else if (component.value() == "hash") {
-            url.set_hash(value.value());
+        } else if (*component == "search") {
+            url.set_search(*value);
+        } else if (*component == "hash") {
+            url.set_hash(*value);
         } else {
             return JS_ThrowTypeError(jsContext, "urlWithComponent: arg1: unknown URL component");
         }
@@ -263,19 +263,19 @@ JSValue queryStringParse(JSContext* jsContext, JSValueConst /* thisValue */, int
             return JS_ThrowTypeError(jsContext, "queryStringParse: arg0: queryString not a string");
         }
         const std::optional<std::string> queryString = jsToString(quickJSContext.borrow(), argv[0]);
-        if (!queryString.has_value()) {
+        if (!queryString) {
             return JS_EXCEPTION;
         }
-        if (queryString.value().size() > (1U << 20U /* 1 MiB */)) {
+        if (queryString->size() > (1U << 20U /* 1 MiB */)) {
             return JS_ThrowRangeError(jsContext, "queryStringParse: arg0: queryString too big");
         }
-        if (std::count(queryString.value().begin(), queryString.value().end(), '&') > 65535) {
+        if (std::count(queryString->begin(), queryString->end(), '&') > 65535) {
             return JS_ThrowRangeError(jsContext,
                 "queryStringParse: arg0: queryString has too many entries");
         }
 
         // Return the URLSearchParams entries.
-        const ada::url_search_params urlSearchParams(queryString.value());
+        const ada::url_search_params urlSearchParams(*queryString);
         std::vector<JSONValue> entries;
         for (const std::pair<std::string, std::string>& entry : urlSearchParams) {
             entries.push_back(JSONValue::array({
@@ -364,10 +364,10 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
             const std::optional<std::string> name =
                 jsToString(quickJSContext.borrow(), nameJSValue.get());
-            if (!name.has_value()) {
+            if (!name) {
                 return JS_EXCEPTION;
             }
-            if (name.value().size() > (1U << 20U /* 1 MiB */)) {
+            if (name->size() > (1U << 20U /* 1 MiB */)) {
                 return JS_ThrowRangeError(jsContext,
                     "queryStringify: arg0: entries[%zu][0] string is too big", index);
             }
@@ -384,20 +384,20 @@ JSValue queryStringify(JSContext* jsContext, JSValueConst /* thisValue */, int a
             }
             const std::optional<std::string> value =
                 jsToString(quickJSContext.borrow(), valueJSValue.get());
-            if (!value.has_value()) {
+            if (!value) {
                 return JS_EXCEPTION;
             }
-            if (value.value().size() > (1U << 20U /* 1 MiB */)) {
+            if (value->size() > (1U << 20U /* 1 MiB */)) {
                 return JS_ThrowRangeError(jsContext,
                     "queryStringify: arg0: entries[%zu][1] string is too big", index);
             }
 
-            if (numBytes + name.value().size() + value.value().size() > (1U << 20U /* 1 MiB */)) {
+            if (numBytes + name->size() + value->size() > (1U << 20U /* 1 MiB */)) {
                 return JS_ThrowRangeError(jsContext,
                     "queryStringify: arg0: queryString is too big");
             }
-            numBytes = numBytes + name.value().size() + value.value().size();
-            urlSearchParams.append(name.value(), value.value());
+            numBytes = numBytes + name->size() + value->size();
+            urlSearchParams.append(*name, *value);
         }
 
         // Return the queryString.

@@ -16,7 +16,7 @@ namespace {
 
 TEST(Context, DefaultHasNoError) {
     const Context context;
-    EXPECT_FALSE(context.optionalError().has_value());
+    EXPECT_FALSE(context.optionalError());
 }
 
 TEST(Context, ExpiredDeadlineTimesOut) {
@@ -25,11 +25,11 @@ TEST(Context, ExpiredDeadlineTimesOut) {
         .deadline = chrono::steady_clock::now(),
     };
     const std::optional<errors::Error> optionalError = context.optionalError();
-    if (!optionalError.has_value()) {
+    if (!optionalError) {
         FAIL() << "expected a context error";
         return;
     }
-    const errors::Error& error = optionalError.value();
+    const errors::Error& error = *optionalError;
     EXPECT_EQ(error.errorCode, std::make_error_code(std::errc::timed_out));
     ASSERT_NE(error.errorMessage, nullptr);
     EXPECT_EQ(*error.errorMessage, "context deadline exceeded");
@@ -44,11 +44,11 @@ TEST(Context, CancellationTakesPrecedenceOverTimeout) {
     };
     stopSource.request_stop();
     const std::optional<errors::Error> optionalError = context.optionalError();
-    if (!optionalError.has_value()) {
+    if (!optionalError) {
         FAIL() << "expected a context error";
         return;
     }
-    const errors::Error& error = optionalError.value();
+    const errors::Error& error = *optionalError;
     EXPECT_EQ(error.errorCode, std::make_error_code(std::errc::operation_canceled));
     ASSERT_NE(error.errorMessage, nullptr);
     EXPECT_EQ(*error.errorMessage, "context canceled");
