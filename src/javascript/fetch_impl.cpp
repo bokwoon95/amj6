@@ -569,29 +569,29 @@ FetchClient::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
         new FetchClient(std::move(quickJSContext), std::move(uvLoop), std::move(pendingError))
     ));
     fetchClient->jsExecutePendingJobs = std::move(jsExecutePendingJobs);
-    std::expected<safe::Owned<safe::UvAsyncHandle>, std::error_code> uvAsyncHandleResult =
+    std::expected<safe::Owned<safe::UvAsyncHandle>, std::error_code> uvAsyncHandle =
         safe::UvAsyncHandle::create(fetchClient->uvLoop.borrow(), FetchClient::uvAsyncCallback, {});
-    if (!uvAsyncHandleResult.has_value()) {
-        return std::unexpected(errors::Error{.errorCode = uvAsyncHandleResult.error()});
+    if (!uvAsyncHandle.has_value()) {
+        return std::unexpected(errors::Error{.errorCode = uvAsyncHandle.error()});
     }
-    fetchClient->uvAsyncHandle = std::move(uvAsyncHandleResult.value());
+    fetchClient->uvAsyncHandle = std::move(uvAsyncHandle.value());
     fetchClient->uvAsyncHandle->userData = safe::Any(fetchClient.weak());
     // libuv requires converting concrete handles to its common handle type.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     uv_unref(reinterpret_cast<uv_handle_t*>(&fetchClient->uvAsyncHandle->nativeHandle));
-    std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> uvTimerHandleResult =
+    std::expected<safe::Owned<safe::UvTimerHandle>, std::error_code> uvTimerHandle =
         safe::UvTimerHandle::create(fetchClient->uvLoop.borrow(), {});
-    if (!uvTimerHandleResult.has_value()) {
-        return std::unexpected(errors::Error{.errorCode = uvTimerHandleResult.error()});
+    if (!uvTimerHandle.has_value()) {
+        return std::unexpected(errors::Error{.errorCode = uvTimerHandle.error()});
     }
-    fetchClient->uvTimerHandle = std::move(uvTimerHandleResult.value());
+    fetchClient->uvTimerHandle = std::move(uvTimerHandle.value());
     fetchClient->uvTimerHandle->userData = safe::Any(fetchClient.weak());
-    std::expected<safe::Owned<safe::CurlMultiHandle>, std::error_code> multiResult =
+    std::expected<safe::Owned<safe::CurlMultiHandle>, std::error_code> curlMultiHandle =
         safe::CurlMultiHandle::create({});
-    if (!multiResult.has_value()) {
-        return std::unexpected(errors::Error{.errorCode = multiResult.error()});
+    if (!curlMultiHandle.has_value()) {
+        return std::unexpected(errors::Error{.errorCode = curlMultiHandle.error()});
     }
-    fetchClient->curlMultiHandle = std::move(multiResult.value());
+    fetchClient->curlMultiHandle = std::move(curlMultiHandle.value());
     fetchClient->curlMultiHandle->userData = safe::Any(fetchClient.weak());
     CURLM* nativeMulti = fetchClient->curlMultiHandle->nativeHandle;
     CURLMcode curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_SOCKETDATA,
