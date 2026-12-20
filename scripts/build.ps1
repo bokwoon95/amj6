@@ -59,12 +59,19 @@ case "$(uname -s):$(uname -m)" in
 esac
 build="$project_root/build/$mode"
 coverage=OFF
+llvm_bin=""
 set --
 if [ "$mode" = clang ] || [ "$mode" = coverage ]; then
-    case "$(uname -s)" in
-        Darwin) llvm_bin="$(brew --prefix llvm)/bin" ;;
-        Linux) llvm_bin=$(dirname "$(readlink -f "$(command -v clang-tidy)")") ;;
-    esac
+    if [ "$mode" = coverage ] && [ "$(uname -s)" = Darwin ]; then
+        # Match the coverage tools selected by test.ps1.
+        llvm_bin="$(brew --prefix llvm)/bin"
+    else
+        if ! tidy=$(command -v clang-tidy) || ! tidy=$(readlink -f "$tidy"); then
+            printf '%s\n' 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' >&2
+            exit 1
+        fi
+        llvm_bin=$(dirname "$tidy")
+    fi
     for tool in clang clang++ clang-tidy; do
         if [ ! -x "$llvm_bin/$tool" ]; then printf '%s\n' "Missing LLVM tool: $llvm_bin/$tool" >&2; exit 1; fi
     done
@@ -76,10 +83,14 @@ if [ "$mode" = clang ] || [ "$mode" = coverage ]; then
     set -- "-DCMAKE_C_COMPILER:FILEPATH=$llvm_bin/clang" "-DCMAKE_CXX_COMPILER:FILEPATH=$llvm_bin/clang++" "-DVCPKG_INSTALLED_DIR:PATH=$installed" -DVCPKG_MANIFEST_INSTALL=OFF
     if [ "$mode" = coverage ]; then coverage=ON; fi
 fi
-# Package discovery caches contain absolute paths tied to the selected triplet.
-if [ -f "$build/CMakeCache.txt" ] && ! grep -q "^VCPKG_TARGET_TRIPLET:STRING=$triplet$" "$build/CMakeCache.txt"; then
-    rm -f "$build/CMakeCache.txt"
-    rm -rf "$build/CMakeFiles"
+# Package discovery caches contain absolute paths tied to the triplet and compiler.
+cache="$build/CMakeCache.txt"
+if [ -f "$cache" ]; then
+    cached_compiler=$(grep '^CMAKE_CXX_COMPILER:[^=]*=' "$cache" | cut -d= -f2-)
+    if ! grep -Fqx "VCPKG_TARGET_TRIPLET:STRING=$triplet" "$cache" || { [ -n "$llvm_bin" ] && [ "$cached_compiler" != "$llvm_bin/clang++" ]; }; then
+        rm -f "$cache"
+        rm -rf "$build/CMakeFiles"
+    fi
 fi
 # Configure incrementally on every invocation so tooling always sees current sources.
 cmake -S "$project_root" -B "$build" -G Ninja "-DCMAKE_BUILD_TYPE=$configuration" "-DENABLE_ASAN_UBSAN=$sanitizers" "-DENABLE_COVERAGE:BOOL=$coverage" "-DVCPKG_TARGET_TRIPLET:STRING=$triplet" -DBUILD_SHARED_LIBS:BOOL=OFF "$@"
@@ -130,6 +141,11 @@ if ($quiet) {
 foreach ($command in @('cmake', 'ninja', 'vcpkg')) {
     if (!(Get-Command $command -ErrorAction SilentlyContinue)) { throw "$command is required. Run scripts/setup.ps1 and open a new shell." }
 }
+# Pick the LLVM tool from the caller's PATH before vcvars changes it.
+if ($mode -eq 'clang') {
+    $tidyCommand = Get-Command clang-tidy -CommandType Application -ErrorAction SilentlyContinue
+    if (!$tidyCommand) { throw 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' }
+}
 # Reuse or import the Visual Studio 2026 x64 developer environment.
 $hasMsvcEnvironment = $env:VSCMD_VER -match '^18\.' -and $env:VSCMD_ARG_TGT_ARCH -eq 'x64' -and $env:VSCMD_ARG_HOST_ARCH -eq 'x64' -and $env:VCToolsInstallDir -and $env:INCLUDE -and $env:LIB
 if (!$hasMsvcEnvironment) {
@@ -161,7 +177,24 @@ if ($mode -eq 'release') {
 }
 $clangArguments = @()
 if ($mode -in @('clang', 'coverage')) {
-    $llvmBin = Join-Path $env:ProgramFiles 'LLVM/bin'
+    if ($mode -eq 'coverage') {
+        # Match the coverage tools selected by test.ps1.
+        $llvmBin = Join-Path $env:ProgramFiles 'LLVM/bin'
+    } else {
+        $tidy = $tidyCommand.Source
+        if ([IO.Path]::GetExtension($tidy) -eq '.cmd') {
+            # setup.ps1 exposes LLVM through a .cmd wrapper rather than a symlink.
+            $wrapper = Get-Content -LiteralPath $tidy -Raw
+            if ($wrapper -notmatch '^@"([^"\r\n]+[\\/]clang-tidy\.exe)" %\*\r?\n?$') {
+                throw 'Cannot locate LLVM behind the clang-tidy wrapper. Put the LLVM bin directory on PATH ahead of the wrapper.'
+            }
+            $tidy = $Matches[1]
+        }
+        $tidyFile = Get-Item -LiteralPath $tidy
+        $target = $tidyFile.ResolveLinkTarget($true)
+        if ($target) { $tidyFile = $target }
+        $llvmBin = $tidyFile.DirectoryName
+    }
     $compiler = Join-Path $llvmBin 'clang-cl.exe'
     foreach ($tool in @('clang-cl.exe', 'clang-tidy.exe')) {
         if (!(Test-Path -LiteralPath (Join-Path $llvmBin $tool))) { throw "Missing LLVM tool: $llvmBin/$tool" }

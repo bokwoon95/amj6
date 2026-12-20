@@ -102,12 +102,12 @@ if [ "$changed" = true ]; then
 $changed_paths
 EOF
 fi
-# Refresh the dedicated Clang compilation database before linting.
+if ! tidy=$(command -v clang-tidy) || ! tidy=$(readlink -f "$tidy"); then
+    printf '%s\n' 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' >&2
+    exit 1
+fi
+# Refresh the dedicated Clang compilation database using the same LLVM installation.
 sh "$project_root/scripts/build.ps1" -clang || exit 1
-case "$(uname -s)" in
-    Darwin) tidy="$(brew --prefix llvm)/bin/clang-tidy" ;;
-    Linux) tidy=$(readlink -f "$(command -v clang-tidy)") ;;
-esac
 build="$project_root/build/clang"
 if [ ! -d "$build" ] || [ -z "$(find "$build" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
     printf '%s\n' "Build directory is missing or empty: $build. Run sh scripts/build.ps1 -clang first." >&2
@@ -122,12 +122,10 @@ if [ "$fix" = true ] && ! command -v clang-format >/dev/null 2>&1; then
     printf '%s\n' 'clang-format is required. Run scripts/setup.ps1 and open a new shell.' >&2
     exit 1
 fi
-for command in clang-tidy jq; do
-    if ! command -v "$command" >/dev/null 2>&1; then
-        printf '%s\n' "$command is required. Run scripts/setup.ps1 and open a new shell." >&2
-        exit 1
-    fi
-done
+if ! command -v jq >/dev/null 2>&1; then
+    printf '%s\n' 'jq is required. Run scripts/setup.ps1 and open a new shell.' >&2
+    exit 1
+fi
 
 # clang-tidy discovers the shared .clang-tidy configuration automatically.
 # --fix is not a semantic-safety guarantee: review changes and rebuild.
@@ -353,11 +351,13 @@ if ($changed) {
         exit 0
     }
 }
+$tidyCommand = Get-Command clang-tidy -CommandType Application -ErrorAction SilentlyContinue
+if (!$tidyCommand) { throw 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' }
+$tidy = $tidyCommand.Source
 & (Join-Path $PSScriptRoot 'build.ps1') -clang
 if ($LASTEXITCODE -ne 0) {
     throw 'Clang tooling preparation failed.'
 }
-$tidy = Join-Path $env:ProgramFiles 'LLVM/bin/clang-tidy.exe'
 $build = Join-Path $root "build/clang"
 if (!(Test-Path -LiteralPath $build -PathType Container) -or !(Get-ChildItem -LiteralPath $build -Force | Select-Object -First 1)) {
     throw "Build directory is missing or empty: $build. Run scripts/build.ps1 -clang first."
@@ -432,14 +432,8 @@ if (!$changedHeader -and ($changed -or $requestedPaths.Count -gt 0)) {
         exit 0
     }
 }
-$commands = @('clang-tidy')
-if ($fix) {
-    $commands += 'clang-format'
-}
-foreach ($command in $commands) {
-    if (!(Get-Command $command -ErrorAction SilentlyContinue)) {
-        throw "$command is required. Run scripts/setup.ps1 and open a new shell."
-    }
+if ($fix -and !(Get-Command clang-format -ErrorAction SilentlyContinue)) {
+    throw 'clang-format is required. Run scripts/setup.ps1 and open a new shell.'
 }
 
 # build.ps1 already initialized or reused the MSVC environment above.
