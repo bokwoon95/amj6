@@ -590,22 +590,23 @@ FetchClient::create(safe::Borrowed<safe::QuickJSContext> quickJSContext,
     }
     fetchClient->curlMultiHandle = std::move(*curlMultiHandle);
     fetchClient->curlMultiHandle->userData = safe::Any(fetchClient.weak());
-    CURLM* nativeMulti = fetchClient->curlMultiHandle->nativeHandle;
-    CURLMcode curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_SOCKETDATA,
+    CURLMcode curlMCode = curl_multi_setopt(fetchClient->curlMultiHandle->nativeHandle,
+        CURLMOPT_SOCKETDATA, &fetchClient->curlMultiHandle->userData);
+    if (curlMCode != CURLM_OK) {
+        return std::unexpected(errors::code(curlMCode, safe::curlMErrorCategory()));
+    }
+    curlMCode = curl_multi_setopt(fetchClient->curlMultiHandle->nativeHandle, CURLMOPT_TIMERDATA,
         &fetchClient->curlMultiHandle->userData);
-    if (curlMCode == CURLM_OK) {
-        curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_TIMERDATA,
-            &fetchClient->curlMultiHandle->userData);
+    if (curlMCode != CURLM_OK) {
+        return std::unexpected(errors::code(curlMCode, safe::curlMErrorCategory()));
     }
-    // No transfers have been attached; installing callbacks does not run them.
-    if (curlMCode == CURLM_OK) {
-        curlMCode = curl_multi_setopt(nativeMulti, CURLMOPT_SOCKETFUNCTION,
-            FetchClient::curlMSocketFunction);
+    curlMCode = curl_multi_setopt(fetchClient->curlMultiHandle->nativeHandle,
+        CURLMOPT_SOCKETFUNCTION, FetchClient::curlMSocketFunction);
+    if (curlMCode != CURLM_OK) {
+        return std::unexpected(errors::code(curlMCode, safe::curlMErrorCategory()));
     }
-    if (curlMCode == CURLM_OK) {
-        curlMCode =
-            curl_multi_setopt(nativeMulti, CURLMOPT_TIMERFUNCTION, FetchClient::curlMTimerFunction);
-    }
+    curlMCode = curl_multi_setopt(fetchClient->curlMultiHandle->nativeHandle,
+        CURLMOPT_TIMERFUNCTION, FetchClient::curlMTimerFunction);
     if (curlMCode != CURLM_OK) {
         return std::unexpected(errors::code(curlMCode, safe::curlMErrorCategory()));
     }
