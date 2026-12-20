@@ -123,7 +123,8 @@ Prioritize memory safety, defined behavior, and predictable failure over micro-o
 ### Checked access
 - Use `.at(index)` instead of `operator[]` for vectors, arrays, strings, and other containers providing checked indexing.
 - Use `std::span::at()` when available (C++26); otherwise explicitly validate indices before indexing spans.
-- Use `.value()` instead of `*` or `->` when accessing `std::optional` and `std::expected` values.
+- For `std::optional` and `std::expected`, use `if (result)` or `if (!result)` instead of `.has_value()` to check for a value. Use `*result` or `result->member` instead of `.value()` after establishing that a value exists.
+- Keep optional and expected wrappers local or pass them by value. Check them in the function that accesses them.
 - Use `.at(key)` for map lookups where the key must exist. Use `.find()` or `.contains()` where absence is expected. Use `operator[]` only when insertion is intentional.
 - Use `std::get_if` instead of `std::get` for variants when a missing alternative should be handled without exceptions.
 - Prefer pointer-returning `std::any_cast` when an incorrect type is an expected possibility.
@@ -168,10 +169,10 @@ Prioritize memory safety, defined behavior, and predictable failure over micro-o
 - Never use `assert()` as the only validation for inputs or conditions that can fail in release builds.
 - Do not suppress exceptions or errors merely to allow execution to continue.
 
-### Performance exceptions
-- Do not replace checked operations with unchecked alternatives solely for presumed performance.
-- Permit unchecked operations only where invariants make them provably safe and a measured performance benefit justifies them.
-- Document the relevant invariant and its enforcement whenever an unchecked operation is intentionally used.
+### Unchecked access
+- For `std::optional` and `std::expected`, `*` and `->` are permitted without a benchmark when a guard in the same function establishes that the value exists and nothing can invalidate that guarantee before access. Before calling `expected::error()`, establish that it holds an error.
+- Keep the clang-tidy unchecked optional and expected access checks enabled. Inside lambdas, apply the same guard rule manually or capture the already-extracted payload by value; these checks skip lambda bodies.
+- For all other unchecked operations, require a provable invariant and a measured performance benefit. Document the invariant and how it is enforced.
 
 ## Namespaces and type names
 - Use unqualified project-defined names within their declaring namespace. This also applies in both directions between a namespace and its nested anonymous namespaces.
