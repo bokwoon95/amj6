@@ -302,7 +302,9 @@ public:
     }
 
     // Returns an empty borrow if the resource has expired. Does not acquire ownership.
-    [[nodiscard]] Borrowed<T> tryBorrow(std::source_location sourceLocation) const noexcept {
+    [[nodiscard]] Borrowed<T> tryBorrow(
+        std::source_location sourceLocation = std::source_location::current()
+    ) const noexcept {
         const std::shared_ptr<T* const> resourceSlot = weakResource.lock();
         if (resourceSlot == nullptr) {
             return {};

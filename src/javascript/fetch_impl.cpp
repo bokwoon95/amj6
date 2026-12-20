@@ -372,9 +372,7 @@ std::size_t FetchState::curlHeaderFunction(char* buffer, std::size_t size, std::
             std::terminate();
         }
         const safe::Borrowed<FetchState> fetchState =
-            static_cast<safe::Any*>(userdata)->cast<safe::WeakOwned<FetchState>>().tryBorrow(
-                std::source_location::current()
-            );
+            static_cast<safe::Any*>(userdata)->cast<safe::WeakOwned<FetchState>>().tryBorrow();
         if (!fetchState) {
             return CURL_WRITEFUNC_ERROR;
         }
@@ -512,10 +510,9 @@ std::size_t FetchState::curlWriteFunction(char* ptr, std::size_t size, std::size
         if (userdata == nullptr) {
             std::terminate();
         }
-        const safe::Borrowed<FetchState> fetchState =
-            static_cast<const safe::Any*>(userdata)->cast<safe::WeakOwned<FetchState>>().tryBorrow(
-                std::source_location::current()
-            );
+        const safe::Borrowed<FetchState> fetchState = static_cast<const safe::Any*>(userdata)
+                                                          ->cast<safe::WeakOwned<FetchState>>()
+                                                          .tryBorrow();
         if (!fetchState) {
             return CURL_WRITEFUNC_ERROR;
         }
@@ -684,9 +681,7 @@ JSValue FetchClient::send(JSContext* jsContext, JSValueConst thisValue, int argc
             return JS_EXCEPTION;
         }
         fetchClient =
-            static_cast<const safe::Any*>(opaque)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
-                std::source_location::current()
-            );
+            static_cast<const safe::Any*>(opaque)->cast<safe::WeakOwned<FetchClient>>().tryBorrow();
         if (!fetchClient) {
             return JS_ThrowInternalError(jsContext, "FetchClient owner has expired");
         }
@@ -974,7 +969,7 @@ bool FetchClient::driveCurlTransfers(curl_socket_t socket, int eventBitmask) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
             reinterpret_cast<safe::Any*>(privateData)
                 ->cast<safe::WeakOwned<FetchState>>()
-                .tryBorrow(std::source_location::current());
+                .tryBorrow();
         if (!fetchState) {
             std::terminate();
         }
@@ -1007,7 +1002,7 @@ void FetchClient::uvAsyncCallback(uv_async_t* uvAsyncHandle) noexcept {
         fetchClient = static_cast<safe::Any*>(uvAsyncHandle->data)
                           ->cast<safe::UvAsyncHandle*>()
                           ->userData.cast<safe::WeakOwned<FetchClient>>()
-                          .tryBorrow(std::source_location::current());
+                          .tryBorrow();
         if (!fetchClient) {
             return;
         }
@@ -1231,10 +1226,9 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
     }
     safe::Borrowed<FetchClient> fetchClient;
     try {
-        fetchClient =
-            static_cast<const safe::Any*>(clientp)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
-                std::source_location::current()
-            );
+        fetchClient = static_cast<const safe::Any*>(clientp)
+                          ->cast<safe::WeakOwned<FetchClient>>()
+                          .tryBorrow();
         if (!fetchClient) {
             return 0; // Consuming client cleanup owns closing the remaining watchers.
         }
@@ -1287,7 +1281,7 @@ int FetchClient::curlMSocketFunction(CURL* /* curlEasyHandle */, curl_socket_t s
                                            ->userData.cast<PollData>();
             safe::Borrowed<FetchClient> fetchClient;
             try {
-                fetchClient = pollData.fetchClient.tryBorrow(std::source_location::current());
+                fetchClient = pollData.fetchClient.tryBorrow();
                 if (!fetchClient) {
                     return;
                 }
@@ -1357,10 +1351,9 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
     }
     safe::Borrowed<FetchClient> fetchClient;
     try {
-        fetchClient =
-            static_cast<const safe::Any*>(clientp)->cast<safe::WeakOwned<FetchClient>>().tryBorrow(
-                std::source_location::current()
-            );
+        fetchClient = static_cast<const safe::Any*>(clientp)
+                          ->cast<safe::WeakOwned<FetchClient>>()
+                          .tryBorrow();
         if (!fetchClient) {
             return 0;
         }
@@ -1394,7 +1387,7 @@ int FetchClient::curlMTimerFunction(CURLM* /* curlMultiHandle */, long timeout_m
                 fetchClient = static_cast<safe::Any*>(uvTimerHandle->data)
                                   ->cast<safe::UvTimerHandle*>()
                                   ->userData.cast<safe::WeakOwned<FetchClient>>()
-                                  .tryBorrow(std::source_location::current());
+                                  .tryBorrow();
                 if (!fetchClient) {
                     return;
                 }
@@ -1450,7 +1443,7 @@ FetchResponse::fromThisValue(safe::Borrowed<safe::QuickJSContext> quickJSContext
     }
     FetchResponse& fetchResponse = static_cast<safe::Any*>(opaque)->cast<FetchResponse>();
     // Keep a tracked borrow in the caller for the entire response operation.
-    fetchClient = fetchResponse.fetchClient.tryBorrow(std::source_location::current());
+    fetchClient = fetchResponse.fetchClient.tryBorrow();
     if (!fetchClient) {
         JS_ThrowInternalError(quickJSContext->nativeHandle, "FetchClient owner has expired");
         return std::nullopt;
@@ -1793,8 +1786,7 @@ JSModuleDef* createFetchImplModule(safe::Borrowed<safe::QuickJSContext> quickJSC
                         if (fetchResponse.fetchStateID == 0) {
                             return;
                         }
-                        fetchClient =
-                            fetchResponse.fetchClient.tryBorrow(std::source_location::current());
+                        fetchClient = fetchResponse.fetchClient.tryBorrow();
                         if (!fetchClient) {
                             return; // The native owner is already being destroyed.
                         }
