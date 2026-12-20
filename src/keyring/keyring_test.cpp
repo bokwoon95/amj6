@@ -92,12 +92,14 @@ protected:
 
 TEST_F(KeyringIntegration, MissingEntriesReportNotFound) {
     const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-    if (!loadResult.has_value() && (loadResult.error().is(ErrorCode::AccessDenied) ||
-                                       loadResult.error().is(ErrorCode::Unavailable))) {
-        GTEST_SKIP() << loadResult.error().toString();
+    if (loadResult.has_value()) {
+        FAIL() << "Loading a missing entry unexpectedly succeeded";
     }
-    ASSERT_FALSE(loadResult.has_value());
-    EXPECT_TRUE(loadResult.error().is(ErrorCode::NotFound)) << loadResult.error().toString();
+    const errors::Error& loadError = loadResult.error();
+    if (loadError.is(ErrorCode::AccessDenied) || loadError.is(ErrorCode::Unavailable)) {
+        GTEST_SKIP() << loadError.toString();
+    }
+    EXPECT_TRUE(loadError.is(ErrorCode::NotFound)) << loadError.toString();
     const errors::Error removeError = remove(service, users.at(0));
     if (removeError.hasValue() &&
         (removeError.is(ErrorCode::AccessDenied) || removeError.is(ErrorCode::Unavailable))) {
@@ -142,12 +144,14 @@ TEST_F(KeyringIntegration, RoundTripOverwriteUnicodeAndSizes) {
         FAIL() << "remove: " << removeError.toString();
     }
     const std::expected<std::string, errors::Error> loadResult = load(service, users.at(0));
-    if (!loadResult.has_value() && (loadResult.error().is(ErrorCode::AccessDenied) ||
-                                       loadResult.error().is(ErrorCode::Unavailable))) {
-        GTEST_SKIP() << loadResult.error().toString();
+    if (loadResult.has_value()) {
+        FAIL() << "Loading a removed entry unexpectedly succeeded";
     }
-    ASSERT_FALSE(loadResult.has_value());
-    EXPECT_TRUE(loadResult.error().is(ErrorCode::NotFound)) << loadResult.error().toString();
+    const errors::Error& loadError = loadResult.error();
+    if (loadError.is(ErrorCode::AccessDenied) || loadError.is(ErrorCode::Unavailable)) {
+        GTEST_SKIP() << loadError.toString();
+    }
+    EXPECT_TRUE(loadError.is(ErrorCode::NotFound)) << loadError.toString();
 }
 
 TEST_F(KeyringIntegration, ServicesAndUsersAreIndependent) {

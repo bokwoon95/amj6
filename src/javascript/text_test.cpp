@@ -23,11 +23,15 @@ protected:
     void SetUp() override {
         std::expected<safe::Owned<safe::QuickJSRuntime>, std::error_code> runtimeResult =
             safe::QuickJSRuntime::create();
-        ASSERT_TRUE(runtimeResult.has_value());
+        if (!runtimeResult.has_value()) {
+            FAIL() << "Could not create QuickJS runtime: " << runtimeResult.error().message();
+        }
         quickJSRuntime = std::move(runtimeResult.value());
         std::expected<safe::Owned<safe::QuickJSContext>, std::error_code> contextResult =
             safe::QuickJSContext::create(quickJSRuntime.borrow());
-        ASSERT_TRUE(contextResult.has_value());
+        if (!contextResult.has_value()) {
+            FAIL() << "Could not create QuickJS context: " << contextResult.error().message();
+        }
         quickJSContext = std::move(contextResult.value());
 
         std::ifstream sourceFile(AMJ_TEXT_SOURCE_PATH, std::ios::binary);
