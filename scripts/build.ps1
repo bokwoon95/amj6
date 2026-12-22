@@ -62,16 +62,11 @@ coverage=OFF
 llvm_bin=""
 set --
 if [ "$mode" = clang ] || [ "$mode" = coverage ]; then
-    if [ "$mode" = coverage ] && [ "$(uname -s)" = Darwin ]; then
-        # Match the coverage tools selected by test.ps1.
-        llvm_bin="$(brew --prefix llvm)/bin"
-    else
-        if ! tidy=$(command -v clang-tidy) || ! tidy=$(readlink -f "$tidy"); then
-            printf '%s\n' 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' >&2
-            exit 1
-        fi
-        llvm_bin=$(dirname "$tidy")
+    if ! tidy=$(command -v clang-tidy) || ! tidy=$(readlink -f "$tidy"); then
+        printf '%s\n' 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' >&2
+        exit 1
     fi
+    llvm_bin=$(dirname "$tidy")
     for tool in clang clang++ clang-tidy; do
         if [ ! -x "$llvm_bin/$tool" ]; then printf '%s\n' "Missing LLVM tool: $llvm_bin/$tool" >&2; exit 1; fi
     done
@@ -142,7 +137,7 @@ foreach ($command in @('cmake', 'ninja', 'vcpkg')) {
     if (!(Get-Command $command -ErrorAction SilentlyContinue)) { throw "$command is required. Run scripts/setup.ps1 and open a new shell." }
 }
 # Pick the LLVM tool from the caller's PATH before vcvars changes it.
-if ($mode -eq 'clang') {
+if ($mode -in @('clang', 'coverage')) {
     $tidyCommand = Get-Command clang-tidy -CommandType Application -ErrorAction SilentlyContinue
     if (!$tidyCommand) { throw 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' }
 }
@@ -177,24 +172,19 @@ if ($mode -eq 'release') {
 }
 $clangArguments = @()
 if ($mode -in @('clang', 'coverage')) {
-    if ($mode -eq 'coverage') {
-        # Match the coverage tools selected by test.ps1.
-        $llvmBin = Join-Path $env:ProgramFiles 'LLVM/bin'
-    } else {
-        $tidy = $tidyCommand.Source
-        if ([IO.Path]::GetExtension($tidy) -eq '.cmd') {
-            # setup.ps1 exposes LLVM through a .cmd wrapper rather than a symlink.
-            $wrapper = Get-Content -LiteralPath $tidy -Raw
-            if ($wrapper -notmatch '^@"([^"\r\n]+[\\/]clang-tidy\.exe)" %\*\r?\n?$') {
-                throw 'Cannot locate LLVM behind the clang-tidy wrapper. Put the LLVM bin directory on PATH ahead of the wrapper.'
-            }
-            $tidy = $Matches[1]
+    $tidy = $tidyCommand.Source
+    if ([IO.Path]::GetExtension($tidy) -eq '.cmd') {
+        # setup.ps1 exposes LLVM through a .cmd wrapper rather than a symlink.
+        $wrapper = Get-Content -LiteralPath $tidy -Raw
+        if ($wrapper -notmatch '^@"([^"\r\n]+[\\/]clang-tidy\.exe)" %\*\r?\n?$') {
+            throw 'Cannot locate LLVM behind the clang-tidy wrapper. Put the LLVM bin directory on PATH ahead of the wrapper.'
         }
-        $tidyFile = Get-Item -LiteralPath $tidy
-        $target = $tidyFile.ResolveLinkTarget($true)
-        if ($target) { $tidyFile = $target }
-        $llvmBin = $tidyFile.DirectoryName
+        $tidy = $Matches[1]
     }
+    $tidyFile = Get-Item -LiteralPath $tidy
+    $target = $tidyFile.ResolveLinkTarget($true)
+    if ($target) { $tidyFile = $target }
+    $llvmBin = $tidyFile.DirectoryName
     $compiler = Join-Path $llvmBin 'clang-cl.exe'
     foreach ($tool in @('clang-cl.exe', 'clang-tidy.exe')) {
         if (!(Test-Path -LiteralPath (Join-Path $llvmBin $tool))) { throw "Missing LLVM tool: $llvmBin/$tool" }

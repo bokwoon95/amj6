@@ -26,10 +26,11 @@ build="$project_root/build/debug"
 if [ "$coverage" = true ]; then
     sh "$project_root/scripts/build.ps1" -coverage -prepare
     build="$project_root/build/coverage"
-    case "$(uname -s)" in
-        Darwin) llvm_bin="$(brew --prefix llvm)/bin" ;;
-        Linux) llvm_bin=$(dirname "$(readlink -f "$(command -v clang-tidy)")") ;;
-    esac
+    if ! tidy=$(command -v clang-tidy) || ! tidy=$(readlink -f "$tidy"); then
+        printf '%s\n' 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' >&2
+        exit 1
+    fi
+    llvm_bin=$(dirname "$tidy")
     for tool in llvm-profdata llvm-cov; do
         if [ ! -x "$llvm_bin/$tool" ]; then printf '%s\n' "Missing LLVM tool: $llvm_bin/$tool" >&2; exit 1; fi
     done
@@ -79,7 +80,21 @@ Write-Host 'Preparing test build...'
 if ($coverage) {
     & (Join-Path $PSScriptRoot 'build.ps1') -coverage -prepare
     $build = Join-Path $root 'build/coverage'
-    $llvmBin = Join-Path $env:ProgramFiles 'LLVM/bin'
+    $tidyCommand = Get-Command clang-tidy -CommandType Application -ErrorAction SilentlyContinue
+    if (!$tidyCommand) { throw 'clang-tidy is required on PATH. Run scripts/setup.ps1 and open a new shell.' }
+    $tidy = $tidyCommand.Source
+    if ([IO.Path]::GetExtension($tidy) -eq '.cmd') {
+        # setup.ps1 exposes LLVM through a .cmd wrapper rather than a symlink.
+        $wrapper = Get-Content -LiteralPath $tidy -Raw
+        if ($wrapper -notmatch '^@"([^"\r\n]+[\\/]clang-tidy\.exe)" %\*\r?\n?$') {
+            throw 'Cannot locate LLVM behind the clang-tidy wrapper. Put the LLVM bin directory on PATH ahead of the wrapper.'
+        }
+        $tidy = $Matches[1]
+    }
+    $tidyFile = Get-Item -LiteralPath $tidy
+    $target = $tidyFile.ResolveLinkTarget($true)
+    if ($target) { $tidyFile = $target }
+    $llvmBin = $tidyFile.DirectoryName
     foreach ($tool in @('llvm-profdata.exe', 'llvm-cov.exe')) {
         if (!(Test-Path -LiteralPath (Join-Path $llvmBin $tool) -PathType Leaf)) {
             throw "Missing LLVM tool: $llvmBin/$tool"
